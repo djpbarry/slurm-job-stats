@@ -90,7 +90,7 @@ Format details are in `CLAUDE.md`, under "PPMS data".
    - **Lab level:** PPMS `Group` to SLURM `Account` (`TurnerJ` becomes `u_turnerj`). Measure the match rate and fix the exceptions in a mapping file.
    - **User level:** PPMS has no login IDs. Crick usernames are built from the surname plus first initial: the sacct samples suggest the first 6 letters of the surname, spaces and hyphens removed, plus the first initial, with a digit or extra letter added when that's taken (e.g. `zhangw1`).
      - **Matching:** normalise each PPMS "Surname Firstname" (strip accents, spaces, hyphens and apostrophes), generate candidate usernames, and accept a match only when exactly one SLURM username fits *and* it belongs to the matching lab (PPMS `Group` = SLURM `Account`).
-     - **Unmatched or ambiguous users** stay lab-level only.
+     - **Unmatched or ambiguous users** stay lab-level only. A "name-only" match (exactly one candidate username, but it didn't run jobs under the PPMS lab's account) is not accepted automatically; it is listed in the report for Dave to confirm in the overrides file.
      - **Report** the match rate, plus a list of unmatched names for Dave to check, kept outside the repo.
      - **Storage:** the mapping is personal data and stays outside the repo.
    - Both sides are pseudonymised with the same salt after normalising, so the joins still work on hashed IDs.
@@ -120,7 +120,7 @@ Capacity: 37,568 CPUs and 292 GPUs (152 A100, 64 H100, 76 L40). This is a snapsh
 
 1. ~~Collection script~~, done and run for November.
 2. ~~pixi dependencies~~, added by Dave.
-3. SLURM parser, pseudonymisation and tests.
-4. PPMS parser, the Group-to-Account join and its match rate.
+3. ~~SLURM parser, pseudonymisation and tests~~, done.
+4. ~~PPMS parser, the Group-to-Account join and its match rate~~, done: 67 of 102 labs and 85 users matched (see `CLAUDE.md`).
 5. Analysis and plots for November, SLURM and PPMS.
 6. Review with Dave, then extend the period.

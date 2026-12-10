@@ -22,3 +22,7 @@ data/
 # PPMS exports: contain names and billing details, never commit
 ppms/
 *ppms*.csv
+
+__pycache__/
+*.pyc
+.pytest_cache/

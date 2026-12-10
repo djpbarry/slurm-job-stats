@@ -20,6 +20,8 @@ Read `WORKING_AGREEMENT.md` before acting. It is the authority on what Claude ma
 pixi run test                                   # all tests (pytest, synthetic data only)
 pixi run test -k nodelist                       # tests matching a name
 pixi run parse-sacct all_2026-11_v2 -o data/all_2026-11.parquet   # dump folder -> pseudonymised Parquet
+pixi run python -m slurm_job_stats ppms ppms -s all_2026-11_v2 -o data/ppms_2026-10_11.parquet
+                                                # PPMS exports -> pseudonymised sessions + private match report
 ```
 
 Run Python as `pixi run python -m …` from the repo root: the package is a plain top-level folder with no `pyproject.toml`, and `python -m` puts the repo root on the import path. For scratch scripts: `pixi run --no-install python -I <scratchpad script>`.
@@ -30,12 +32,18 @@ Run Python as `pixi run python -m …` from the repo root: the package is a plai
 - `slurm_job_stats/sacct.py`: `read_dump`/`read_collection` rebuild records split across lines (a record ends when the next line starts with `<JobIDRaw><delim>`) and drop jobs repeated across chunks. `clean` folds step rows into per-job usage (`used_cpu_s`, `max_rss_gib`; NaN without steps), parses TRES into numeric columns, classifies `job_kind`, then drops `JobName`/`WorkDir`/`SubmitLine` because they identify people.
 - `slurm_job_stats/pseudonymise.py`: HMAC-SHA256 pseudonyms keyed by `data/salt.key` (gitignored, created on first run). The same salt must be used for PPMS so joins work.
 - `slurm_job_stats/nodes.py` + `config/node_types.toml`: host-list expansion and node type by name prefix, falling back to the partition.
-- Tests build synthetic dumps from `tests/sacct_fixtures.py`.
+- `slurm_job_stats/ppms.py` + `config/ppms_systems.toml`: reads PPMS exports (session rows only, de-duplicated on session ID), labels each system as analysis or acquisition, maps `Group` to a SLURM account (drops a bracketed institution suffix such as `(UCL)` and hyphens, then adds `u_`), and matches PPMS names to usernames. A name gives candidate stems (first 6 letters of the surname + first initial, trying every word split); usernames are compared with trailing digits removed. A match is accepted only when exactly one candidate ran jobs under the PPMS lab's account. Fixes go in the private `data/ppms_overrides.toml` (`[groups]` and `[users]`); the private report `data/ppms_user_matches.csv` lists every name with its status. Both hold real names. Usernames come from the raw sacct dumps (`-s`), so only users with jobs in the dumped period can match.
+- Tests build synthetic dumps from `tests/sacct_fixtures.py`; `tests/test_ppms.py` writes synthetic PPMS exports.
 
 ## Current state
 
-- **Done:** collection script, SLURM parser and pseudonymisation, with tests.
-- **Next:** PPMS parser and user matching, then the November analysis (see `docs/plan.md`).
+- **Done:** collection script, SLURM parser and pseudonymisation, PPMS parser and user matching, with tests.
+- **Next:** the November analysis and plots (see `docs/plan.md`).
+- PPMS October and November 2026, parsed to `data/ppms_2026-10_11.parquet`:
+  - 7,528 sessions; 335 PPMS users; 100 labs once suffixes are merged.
+  - 67 of the 102 PPMS groups ran SLURM jobs in November, covering 78.5% of sessions.
+  - Users: 85 matched; 23 name-only (one candidate, but the lab isn't confirmed); 1 ambiguous; 227 with no candidate (most probably don't use the HPC); 1 with a blank name.
+  - 31.5% of sessions have a matched SLURM user.
 - November 2026 dumps (0x1F format, re-collected 2026-12-10) are in `all_2026-11_v2/` and `ood_2026-11_v2/`, parsed to `data/all_2026-11.parquet` (3,182,284 jobs, 539 users, 122 accounts; 0 malformed) and `data/ood_2026-11.parquet` (2,165 jobs with step usage, 229 users, 85 accounts). The OnDemand count matches between the two.
 
 ## Plan
@@ -62,7 +70,9 @@ The agreed design is in `docs/plan.md`: a bash `sacct` extractor run on the HPC,
 
 - Export: "Detailed list of sessions" CSV, saved under `ppms/` (gitignored: it holds names and billing details). It is UTF-8 with a BOM. Line 1 is a title, line 2 the header; the first column has no name and holds the session ID. Dates are `dd/mm/yyyy`, `Hour` is `H:MM`, and `Length booked`/`Length used` are in minutes. `Amount*` has a trailing `*`.
 - **PPMS caps exports at 15,000 rows,** with a footer saying so. The first file asked for all of 2026 but stops on 2026-04-27. Export one month at a time.
-- `User` is "Surname Firstname", with no Unix username, so user-level joins to SLURM need a mapping. `Group` looks like `TurnerJ`, which appears to match the SLURM account `u_turnerj`. Some groups are hyphenated or longer, so check how many match.
+- `User` is "Surname Firstname" (checked: reversing the order finds no matches), with no Unix username. Usernames are mostly 7 characters: 6 letters of surname + initial (343 of 539); 43 end in digits.
+- `Group` is the lab, e.g. `TurnerJ` → SLURM account `u_turnerj`. Accounts use the full surname, not a truncated one. A bracketed suffix names a partner institution (`(UCL)`, `(KCL)`, `(ICL)`, `(Institute)`, `(HESCU)`): 15 of the 21 such groups match a Crick lab once the suffix is removed. `Affilation` is `EXT` for external users.
+- Consecutive monthly exports share a few sessions (9 between October and November), so de-duplicate on session ID.
 - 59 systems: acquisition instruments, plus analysis workstations (`CALM Station 1–3`, `VM_IM`, `VM_IM_2`, `Livecyte Analysis PC`, `Mac mini (HREM prossesing)`). 27% of sessions have `Length booked` = 0 (mostly the CALM Stations).
 
 ## Environment

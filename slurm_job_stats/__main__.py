@@ -1,11 +1,17 @@
-"""Command line: python -m slurm_job_stats sacct DUMP_DIR -o OUT.parquet"""
+"""Command line:
+
+python -m slurm_job_stats sacct DUMP_DIR -o OUT.parquet
+python -m slurm_job_stats ppms PPMS_CSV_OR_DIR... -s DUMP_DIR -o OUT.parquet
+"""
 
 from __future__ import annotations
 
 import argparse
 from pathlib import Path
 
-from . import pseudonymise, sacct
+import pandas as pd
+
+from . import ppms, pseudonymise, sacct
 
 
 def _sacct(args: argparse.Namespace) -> None:
@@ -32,6 +38,47 @@ def _sacct(args: argparse.Namespace) -> None:
           f"never started: {jobs['start'].isna().sum():,}.")
 
 
+def _ppms(args: argparse.Namespace) -> None:
+    paths = []
+    for p in args.inputs:
+        paths += sorted(p.glob("*.csv")) if p.is_dir() else [p]
+    raw, stats = ppms.read_exports(paths)
+    print(f"Read {stats.files} PPMS export(s): {stats.rows:,} sessions, "
+          f"{stats.non_session_rows:,} non-session rows dropped, "
+          f"{stats.duplicate_sessions:,} repeated sessions dropped.")
+    if stats.capped_files:
+        print(f"  WARNING: {stats.capped_files} file(s) have exactly 15,000 sessions, PPMS's export cap: "
+              "they are probably truncated. Export one month at a time.")
+    sessions = ppms.clean(raw)
+    del raw
+
+    frames = []
+    for d in args.sacct:
+        dump, _ = sacct.read_collection(d)
+        frames.append(dump[["User", "Account"]].drop_duplicates())
+    slurm_users = pd.concat(frames).drop_duplicates().rename(columns={"User": "user", "Account": "account"})
+    print(f"SLURM users from {len(args.sacct)} dump folder(s): {slurm_users['user'].replace('', pd.NA).nunique():,}.")
+
+    matches = ppms.match_users(sessions, slurm_users, ppms.load_overrides(args.overrides))
+    counts = sessions.groupby(["ppms_name", "group"]).size().rename("sessions")
+    report = matches.join(counts, on=["ppms_name", "group"]).sort_values(["status", "group", "ppms_name"])
+    args.report.parent.mkdir(parents=True, exist_ok=True)
+    report.to_csv(args.report, index=False)
+
+    out = ppms.pseudonymise_sessions(sessions, matches, pseudonymise.load_or_create_salt(args.salt))
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    out.to_parquet(args.output, index=False)
+
+    print(f"Wrote {len(out):,} sessions to {args.output}: {out['ppms_user'].nunique():,} PPMS users, "
+          f"{out['account'].nunique():,} labs, {out['system'].nunique():,} systems.")
+    labs = matches.drop_duplicates("group")
+    print(f"Labs found in SLURM: {labs['lab_in_slurm'].sum()} of {len(labs)} "
+          f"({out['lab_in_slurm'].mean():.1%} of sessions).")
+    print("PPMS users by match status:", matches["status"].value_counts().to_dict())
+    print(f"Sessions with a matched SLURM user: {out['user'].notna().mean():.1%}.")
+    print(f"Private match report (real names, do not commit): {args.report}")
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m slurm_job_stats")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -43,6 +90,19 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--salt", type=Path, default=Path("data/salt.key"),
                    help="secret salt for pseudonyms, created if missing (default: data/salt.key)")
     p.set_defaults(func=_sacct)
+
+    p = sub.add_parser("ppms", help="Parse PPMS session exports, match users to SLURM, write pseudonymised Parquet.")
+    p.add_argument("inputs", type=Path, nargs="+", help="PPMS CSV exports, or folders of them")
+    p.add_argument("-s", "--sacct", type=Path, action="append", required=True,
+                   help="sacct dump folder to take usernames and accounts from (repeatable)")
+    p.add_argument("-o", "--output", type=Path, required=True, help="Parquet file to write (keep it in data/)")
+    p.add_argument("--report", type=Path, default=Path("data/ppms_user_matches.csv"),
+                   help="private CSV of PPMS names and their matches (default: data/ppms_user_matches.csv)")
+    p.add_argument("--overrides", type=Path, default=Path("data/ppms_overrides.toml"),
+                   help="private TOML with [groups] and [users] fixes, used if it exists")
+    p.add_argument("--salt", type=Path, default=Path("data/salt.key"),
+                   help="secret salt for pseudonyms; must be the one used for sacct (default: data/salt.key)")
+    p.set_defaults(func=_ppms)
 
     args = parser.parse_args(argv)
     args.func(args)

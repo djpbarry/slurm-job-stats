@@ -1,0 +1,15 @@
+# PPMS systems that are analysis workstations rather than acquisition instruments.
+# Every system not listed here is treated as an acquisition instrument.
+# Names must match the PPMS "System" column exactly.
+
+[analysis]
+systems = [
+    "CALM Station 1",
+    "CALM Station 2",
+    "CALM Station 3",
+    "VM_IM",
+    "VM_IM_2",
+    "Livecyte Analysis PC",
+    "Mac mini (HREM prossesing)",
+    "OPT - test workstation",
+]

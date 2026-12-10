@@ -2,3 +2,12 @@
 .pixi/*
 !.pixi/config.toml
 .idea/*
+
+# SLURM job data: contains other users' details, never commit
+all_*/
+ood_*/
+*.psv
+*.psv.gz
+*.psv.gz.partial
+collection.conf
+chunks.tsv

@@ -7,7 +7,7 @@ from slurm_job_stats import ppms
 from slurm_job_stats.__main__ import main
 from slurm_job_stats.pseudonymise import pseudonym
 
-from tests.sacct_fixtures import batch_job, write_dump
+from sacct_fixtures import batch_job, write_dump
 
 HEADER = (' ,Date,Hour,Length booked,Length used,System,User,Group,Affilation,Account number,,,,'
           'Amount*,Project,SE,Notes,SE2 comments,Prepaid')

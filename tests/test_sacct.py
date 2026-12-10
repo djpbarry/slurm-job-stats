@@ -185,6 +185,21 @@ def test_clean_without_steps_leaves_usage_unknown(tmp_path):
     assert jobs.loc["4001", "alloc_gpus"] == 0
 
 
+def test_clean_caps_runaway_jobs_at_their_time_limit(tmp_path):
+    # Still RUNNING in slurmdbd 30 days after start, with an 8-hour limit: the end was lost.
+    runaway = batch_job("6001", "x", "sbatch x.sh", State="RUNNING", End="Unknown",
+                        ElapsedRaw=str(30 * 86400), CPUTimeRAW=str(30 * 86400 * 6))
+    running = batch_job("6002", "x", "sbatch x.sh", State="RUNNING", End="Unknown",
+                        ElapsedRaw="3600", CPUTimeRAW=str(3600 * 6))
+    jobs = _clean([runaway, running], tmp_path)
+    r = jobs.loc["6001"]
+    assert r["runaway"] and r["elapsed_s"] == 480 * 60 and r["cpu_time_alloc_s"] == 480 * 60 * 6
+    assert r["end"] == pd.Timestamp("2026-11-09T18:34:03") + pd.Timedelta(minutes=480)
+    ok = jobs.loc["6002"]
+    assert not ok["runaway"] and ok["elapsed_s"] == 3600 and pd.isna(ok["end"])
+    assert not jobs.loc[jobs.index.difference(["6001"]), "runaway"].any()
+
+
 def test_clean_array_task(tmp_path):
     job = _clean([batch_job("5222", "flex", "sbatch --array=0-7 run.sh", jobid_display="5000_222")],
                  tmp_path).loc["5222"]

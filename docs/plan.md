@@ -1,6 +1,6 @@
 # Plan: SLURM job statistics
 
-Status (2026-12-10): collection works and has been run for November 2026; the Python stage is planned below and not yet started. Site facts behind these choices (query costs, formats, volumes) are in `CLAUDE.md`, under "SLURM at this site".
+Status (2026-12-10): the November 2026 pilot runs end to end, from collection through parsing and PPMS matching to the report. Next comes review, then extending the period. Site facts behind these choices (query costs, formats, volumes) are in `CLAUDE.md`, under "SLURM at this site".
 
 ## Scope
 
@@ -122,5 +122,5 @@ Capacity: 37,568 CPUs and 292 GPUs (152 A100, 64 H100, 76 L40). This is a snapsh
 2. ~~pixi dependencies~~, added by Dave.
 3. ~~SLURM parser, pseudonymisation and tests~~, done.
 4. ~~PPMS parser, the Group-to-Account join and its match rate~~, done: 67 of 102 labs and 85 users matched (see `CLAUDE.md`).
-5. Analysis and plots for November, SLURM and PPMS.
+5. ~~Analysis and plots for November, SLURM and PPMS~~, done: `python -m slurm_job_stats report` writes 13 figures, CSV tables and `summary.md` to `data/report_2026-11/`.
 6. Review with Dave, then extend the period. Collect a full year of SLURM data, or at least the PPMS months: user matching only sees usernames that ran jobs in the SLURM period collected (agreed 2026-12-10).

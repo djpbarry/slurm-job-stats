@@ -1,0 +1,13 @@
+# Cluster facts used by the analysis. Snapshot taken 2026-12-10, so nodes that
+# were down then are not counted in the capacity.
+
+[capacity]          # from sinfo
+cpus = 37568
+gpus = 292
+
+# scontrol show partition <name> | grep MaxMemPerCPU. SLURM allocates extra CPUs
+# when memory requested / CPUs requested is above this. Partitions not listed
+# here are reported as "unknown cap".
+[max_mem_per_cpu_mb]
+ncpu = 28000
+ga100 = 32085

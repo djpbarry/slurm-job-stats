@@ -183,6 +183,26 @@ def _step_usage(steps: pd.DataFrame) -> pd.DataFrame:
     })
 
 
+def _cap_runaway(out: pd.DataFrame) -> pd.DataFrame:
+    """Give runaway jobs an estimated end at start + time limit, flagged in `runaway`.
+
+    A runaway is a job slurmdbd still lists as RUNNING after its time limit
+    has passed: SLURM would have ended it, but the end was never recorded.
+    sacct then reports an elapsed time that keeps growing until the query, so
+    elapsed and CPUTimeRAW are capped to the time limit as well. That is the
+    longest the job can have run, so usage from these jobs is an upper bound.
+    """
+    limit_s = out["timelimit_min"] * 60
+    runaway = (out["state"] == "RUNNING") & (limit_s > 0) & (out["elapsed_s"] > limit_s)
+    out["runaway"] = runaway
+    if runaway.any():
+        r = runaway
+        out.loc[r, "end"] = out.loc[r, "start"] + pd.to_timedelta(limit_s[r], unit="s")
+        out.loc[r, "cpu_time_alloc_s"] = (limit_s[r] * out.loc[r, "alloc_cpus"].fillna(0)).round().astype("int64")
+        out.loc[r, "elapsed_s"] = limit_s[r]
+    return out
+
+
 def clean(raw: pd.DataFrame, node_config: dict | None = None) -> pd.DataFrame:
     """One row per job with numeric resources, usage, job kind and node type.
 
@@ -226,6 +246,7 @@ def clean(raw: pd.DataFrame, node_config: dict | None = None) -> pd.DataFrame:
     })
     out = out.join(classify(jobs["JobName"], jobs["SubmitLine"], jobs["JobID"]))
     out["node_type"] = nodes.node_type(out["nodelist"], out["partition"], node_config)
+    out = _cap_runaway(out)
 
     if is_step.any():
         out = out.join(_step_usage(raw[is_step]), on="job_id")

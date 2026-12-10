@@ -2,6 +2,8 @@
 
 python -m slurm_job_stats sacct DUMP_DIR -o OUT.parquet
 python -m slurm_job_stats ppms PPMS_CSV_OR_DIR... -s DUMP_DIR -o OUT.parquet
+python -m slurm_job_stats report --jobs ALL.parquet --ondemand OOD.parquet [--ppms PPMS.parquet] \
+    --start 2026-11-01 --end 2026-12-01 -o OUT_DIR
 """
 
 from __future__ import annotations
@@ -36,6 +38,9 @@ def _sacct(args: argparse.Namespace) -> None:
         print("OnDemand jobs by app:", jobs["ondemand_app"].value_counts().to_dict())
     print(f"Jobs with step usage: {jobs['n_steps'].notna().sum():,}; "
           f"never started: {jobs['start'].isna().sum():,}.")
+    if jobs["runaway"].any():
+        print(f"Runaway jobs (RUNNING past their time limit; end estimated as start + limit): "
+              f"{jobs['runaway'].sum():,}.")
 
 
 def _ppms(args: argparse.Namespace) -> None:
@@ -79,6 +84,18 @@ def _ppms(args: argparse.Namespace) -> None:
     print(f"Private match report (real names, do not commit): {args.report}")
 
 
+def _report(args: argparse.Namespace) -> None:
+    from . import report  # matplotlib is slow to import; only load it here
+
+    start, end = pd.Timestamp(args.start), pd.Timestamp(args.end)
+    jobs = pd.read_parquet(args.jobs)
+    ood = pd.read_parquet(args.ondemand)
+    sessions = pd.read_parquet(args.ppms) if args.ppms else None
+    period = args.label or f"{start:%d %b %Y} to {end - pd.Timedelta(days=1):%d %b %Y}"
+    summary = report.build(jobs, ood, sessions, start, end, args.output, period)
+    print(f"Wrote figures, tables and {summary}")
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m slurm_job_stats")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -103,6 +120,16 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--salt", type=Path, default=Path("data/salt.key"),
                    help="secret salt for pseudonyms; must be the one used for sacct (default: data/salt.key)")
     p.set_defaults(func=_ppms)
+
+    p = sub.add_parser("report", help="Figures, tables and a summary for one period, from the Parquet tables.")
+    p.add_argument("--jobs", type=Path, required=True, help="all-jobs Parquet from `sacct`")
+    p.add_argument("--ondemand", type=Path, required=True, help="OnDemand-with-steps Parquet from `sacct`")
+    p.add_argument("--ppms", type=Path, help="PPMS sessions Parquet from `ppms` (optional)")
+    p.add_argument("--start", required=True, help="period start, e.g. 2026-11-01")
+    p.add_argument("--end", required=True, help="period end (exclusive), e.g. 2026-12-01")
+    p.add_argument("--label", help="period name for titles, e.g. 'November 2026'")
+    p.add_argument("-o", "--output", type=Path, required=True, help="folder for figures and tables (keep it in data/)")
+    p.set_defaults(func=_report)
 
     args = parser.parse_args(argv)
     args.func(args)

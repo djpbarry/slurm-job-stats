@@ -22,6 +22,9 @@ pixi run test -k nodelist                       # tests matching a name
 pixi run parse-sacct all_2026-11_v2 -o data/all_2026-11.parquet   # dump folder -> pseudonymised Parquet
 pixi run parse-ppms ppms -s all_2026-11_v2 -o data/ppms_2026-10_11.parquet
                                                 # PPMS exports -> pseudonymised sessions + private match report
+pixi run python -m slurm_job_stats report --jobs data/all_2026-11.parquet --ondemand data/ood_2026-11.parquet \
+    --ppms data/ppms_2026-10_11.parquet --start 2026-11-01 --end 2026-12-01 --label "November 2026" -o data/report_2026-11
+                                                # figures (PNG), CSV tables and summary.md; about 30 s
 ```
 
 Run Python as `pixi run python -m …` from the repo root: the package is a plain top-level folder with no `pyproject.toml`, and `python -m` puts the repo root on the import path. For scratch scripts: `pixi run --no-install python -I <scratchpad script>`.
@@ -33,12 +36,24 @@ Run Python as `pixi run python -m …` from the repo root: the package is a plai
 - `slurm_job_stats/pseudonymise.py`: HMAC-SHA256 pseudonyms keyed by `data/salt.key` (gitignored, created on first run). The same salt must be used for PPMS so joins work.
 - `slurm_job_stats/nodes.py` + `config/node_types.toml`: host-list expansion and node type by name prefix, falling back to the partition.
 - `slurm_job_stats/ppms.py` + `config/ppms_systems.toml`: reads PPMS exports (session rows only, de-duplicated on session ID), labels each system as analysis or acquisition, maps `Group` to a SLURM account (drops a bracketed institution suffix such as `(UCL)` and hyphens, then adds `u_`), and matches PPMS names to usernames. A name gives candidate stems (first 6 letters of the surname + first initial, trying every word split); usernames are compared with trailing digits removed. A match is accepted only when exactly one candidate ran jobs under the PPMS lab's account. Fixes go in the private `data/ppms_overrides.toml` (`[groups]` and `[users]`); the private report `data/ppms_user_matches.csv` lists every name with its status. Both hold real names. Usernames come from the raw sacct dumps (`-s`), so only users with jobs in the dumped period can match.
-- Tests build synthetic dumps from `tests/sacct_fixtures.py`; `tests/test_ppms.py` writes synthetic PPMS exports.
+- `slurm_job_stats/analyse.py` + `config/cluster.toml` (capacity, MaxMemPerCPU per partition): aggregates only. `split_by_day` is the core: one row per job per day inside the window, with hours, core-hours and GPU-hours, so usage is split across days by run time. A job with no end is counted to the window end. `extra_cpu_reason` and `cpu_hours_breakdown` split allocated core-hours into those requested, those added for memory, and other.
+- `slurm_job_stats/plots.py`: one function per figure, taking aggregated tables only. Styled to the dataviz reference palette: fixed colour per job kind, so a kind is the same colour in every figure. `slurm_job_stats/report.py` builds every figure, the CSV tables and `summary.md`.
+- `sacct.clean` caps **runaway jobs**: still `RUNNING` in slurmdbd after their time limit has passed. End is set to start + limit, elapsed and CPUTimeRAW are capped, and the job is flagged `runaway`.
+- Tests build synthetic dumps from `tests/sacct_fixtures.py`; `tests/test_ppms.py` writes synthetic PPMS exports; `tests/test_analyse.py` includes a report smoke test checking that no IDs reach the outputs.
 
 ## Current state
 
-- **Done:** collection script, SLURM parser and pseudonymisation, PPMS parser and user matching, with tests.
-- **Next:** the November analysis and plots (see `docs/plan.md`).
+- **Done:** collection script, SLURM parser and pseudonymisation, PPMS parser and user matching, the November analysis and figures (`data/report_2026-11/`), with tests.
+- **Next:** review the November report with Dave, then extend the period (see `docs/plan.md`).
+- November 2026 headlines (after capping runaways):
+  - Mean use of capacity was 34% of CPUs and 58% of GPUs. Use dips sharply on 15–16 Nov (cause unknown).
+  - Top 10% of accounts: 74% of core-hours, 76% of GPU-hours.
+  - OnDemand: 0.1% of jobs but 42% of users, 7.9% of core-hours and 9.7% of GPU-hours.
+  - The median OnDemand session uses 0.6% of its allocated CPU and 5.9% of its allocated memory; 60% of sessions (1,181 of 1,952) end at their time limit.
+  - 28% of OnDemand allocated core-hours are CPUs added to cover memory requests.
+  - 62% of OnDemand GPU-hours are held by sessions using under 1% of their CPUs.
+  - PPMS: no visible rise in HPC use in the days after a microscope session, only a weekly cycle. Lab microscope hours and HPC core-hours aren't correlated (rank correlation −0.2).
+- **Runaway jobs:** 1,035 jobs in the November dump are still `RUNNING` in slurmdbd past their time limit (22 of them OnDemand). Uncapped, they made GPU use look above 100% of capacity and inflated CPU use from 34% to 57%.
 - PPMS October and November 2026, parsed to `data/ppms_2026-10_11.parquet`:
   - 7,528 sessions; 335 PPMS users; 100 labs once suffixes are merged.
   - 67 of the 102 PPMS groups ran SLURM jobs in November, covering 78.5% of sessions.

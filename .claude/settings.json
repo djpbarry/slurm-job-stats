@@ -30,6 +30,8 @@
       "Edit(**/*.py)",
       "Edit(*.md)",
       "Edit(**/*.md)",
+      "Edit(*.sh)",
+      "Edit(**/*.sh)",
       "WebFetch(domain:github.com)",
       "WebFetch(domain:raw.githubusercontent.com)",
       "WebFetch(domain:pypi.org)"

@@ -19,7 +19,7 @@ Read `WORKING_AGREEMENT.md` before acting. It is the authority on what Claude ma
 ```bash
 pixi run test                                   # all tests (pytest, synthetic data only)
 pixi run test -k nodelist                       # tests matching a name
-pixi run parse-sacct all_2026-11 -o data/all_2026-11.parquet   # dump folder -> pseudonymised Parquet
+pixi run parse-sacct all_2026-11_v2 -o data/all_2026-11.parquet   # dump folder -> pseudonymised Parquet
 ```
 
 Run Python as `pixi run python -m …` from the repo root: the package is a plain top-level folder with no `pyproject.toml`, and `python -m` puts the repo root on the import path. For scratch scripts: `pixi run --no-install python -I <scratchpad script>`.
@@ -36,7 +36,7 @@ Run Python as `pixi run python -m …` from the repo root: the package is a plai
 
 - **Done:** collection script, SLURM parser and pseudonymisation, with tests.
 - **Next:** PPMS parser and user matching, then the November analysis (see `docs/plan.md`).
-- The November dumps in `all_2026-11/` and `ood_2026-11/` are in the old `|` format, so about 5% of all-jobs records are malformed and get dropped. Re-collect them with the current script before any real analysis.
+- November 2026 dumps (0x1F format, re-collected 2026-12-10) are in `all_2026-11_v2/` and `ood_2026-11_v2/`, parsed to `data/all_2026-11.parquet` (3,182,284 jobs, 539 users, 122 accounts; 0 malformed) and `data/ood_2026-11.parquet` (2,165 jobs with step usage, 229 users, 85 accounts). The OnDemand count matches between the two.
 
 ## Plan
 
@@ -52,7 +52,7 @@ The agreed design is in `docs/plan.md`: a bash `sacct` extractor run on the HPC,
 - **Volume and query cost:** `sacct -a -X -o JobIDRaw` for one day (Sunday 2026-11-01) returned 141,763 job records and took 2 min 48 s. Almost all of that time was spent waiting for `slurmdbd`, not CPU on the node. That suggests roughly 50M job records a year. A repeat run with nothing else querying took 2 min 27 s, so the time is real. Adding `--name=<bc_desktop>` (19 rows) took 3 min 9 s, so the name filter shrinks the output but **does not save query time**. Yet all users' jobs from 2026-12-01 to now (10 days) took only seconds. **Confirmed 2026-12-10: query cost depends on how far back `-S` is from today, not on the window length.** `-S 2026-11-01 -E 2026-12-01` with the name filter took 2 min 23 s, the same as one day from that date. `-S 2026-12-09 -E 2026-12-10` took 8.5 s and returned 244,817 jobs (a weekday). So splitting a period into chunks multiplies the cost; `collect_sacct.sh` therefore makes one query for the whole range by default.
 - `slurmdbd` has `MaxQueryTimeRange = 32-00:00:00` (from `sacctmgr show config`): a single query can't span more than 32 days, so `collect_sacct.sh` caps chunks at 31 days.
 - **OnDemand requests vs allocations (November 2026):**
-  - Allocated CPUs are often a multiple of the CPUs requested in `ReqTRES`: 2× for 371 jobs, 4× for 250, 6× for 180, 8× for 79. That's more than hyperthreading explains, possibly memory-driven CPU allocation (unconfirmed).
+  - Allocated CPUs are often a multiple of the CPUs requested in `ReqTRES`: 2× for 380 jobs, 4× for 250, 6× for 180, 8× for 79, 10× for 77 (of 1,973 started; rechecked on the re-collected dump). That's more than hyperthreading explains, possibly memory-driven CPU allocation (unconfirmed).
   - The `ReqCPUS` field differs from `ReqTRES` cpu in about half of OnDemand jobs. It looks like the CPU count after this adjustment, not the user's request.
   - The median OnDemand session used under 1% of its allocated CPU time and about 6% of its allocated memory.
 - **November 2026 volumes:** 1,192 `bc_desktop` jobs. All jobs at job level, in weekly chunks: 3.2M rows in total (including jobs repeated across chunks), 125 MB gzipped (about 40 bytes per row), 12 min of queries. Chunk times fell from 266 s to 26 s as the chunk start got closer to the query date, as the cost rule above predicts.

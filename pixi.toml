@@ -8,6 +8,7 @@ version = "0.1.0"
 [tasks]
 test = "python -m pytest tests"
 parse-sacct = "python -m slurm_job_stats sacct"
+parse-ppms = "python -m slurm_job_stats ppms"
 
 [dependencies]
 python = ">=3.15.2,<3.16"

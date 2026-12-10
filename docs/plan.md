@@ -123,4 +123,4 @@ Capacity: 37,568 CPUs and 292 GPUs (152 A100, 64 H100, 76 L40). This is a snapsh
 3. ~~SLURM parser, pseudonymisation and tests~~, done.
 4. ~~PPMS parser, the Group-to-Account join and its match rate~~, done: 67 of 102 labs and 85 users matched (see `CLAUDE.md`).
 5. Analysis and plots for November, SLURM and PPMS.
-6. Review with Dave, then extend the period.
+6. Review with Dave, then extend the period. Collect a full year of SLURM data, or at least the PPMS months: user matching only sees usernames that ran jobs in the SLURM period collected (agreed 2026-12-10).

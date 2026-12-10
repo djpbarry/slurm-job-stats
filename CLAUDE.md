@@ -20,7 +20,7 @@ Read `WORKING_AGREEMENT.md` before acting. It is the authority on what Claude ma
 pixi run test                                   # all tests (pytest, synthetic data only)
 pixi run test -k nodelist                       # tests matching a name
 pixi run parse-sacct all_2026-11_v2 -o data/all_2026-11.parquet   # dump folder -> pseudonymised Parquet
-pixi run python -m slurm_job_stats ppms ppms -s all_2026-11_v2 -o data/ppms_2026-10_11.parquet
+pixi run parse-ppms ppms -s all_2026-11_v2 -o data/ppms_2026-10_11.parquet
                                                 # PPMS exports -> pseudonymised sessions + private match report
 ```
 

@@ -12,3 +12,6 @@ sys/dashboard/sys/bc_claude_container/CAMP
 sys/dashboard/sys/bc_rstudio_container/CAMP
 sys/dashboard/sys/bc_claude_container_test/CAMP
 sys/dashboard/sys/bc_ai_ondemand_aiod/CAMP
+# Found in the November 2026 all-jobs dump (missed by the December list):
+sys/dashboard/sys/bc_jupyter_container_test/CAMP
+sys/dashboard/sys/bc_container_build_test/CAMP

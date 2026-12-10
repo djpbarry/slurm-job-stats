@@ -21,7 +21,7 @@ Status (2026-12-10): collection works and has been run for November 2026; the Py
 | Anonymity | No names in any output. Show counts of unique users and accounts, plus unlabelled per-account distributions (see below) |
 | Assigning jobs to periods | Job counts by start date. Core-hours and GPU-hours split in proportion to the time inside each period. Never-started jobs counted separately |
 | CPU efficiency | `TotalCPU / (elapsed × CPUs)`, reported against both allocated CPUs (main figure) and requested CPUs. Allocated is often 2× requested because of hyperthreads |
-| Requested vs allocated | Requests from `ReqTRES`, allocations from `AllocTRES`; flag jobs where `ReqCPUS` disagrees with `ReqTRES` |
+| Requested vs allocated | Requests from `ReqTRES`, allocations from `AllocTRES`. `ReqCPUS` (kept as `reqcpus_field`) differs from `ReqTRES` in about half of OnDemand jobs and looks like the post-adjustment count, so it isn't used as the request |
 
 ### Per-account detail (decision 3, agreed 2026-12-10)
 

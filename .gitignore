@@ -9,5 +9,16 @@ ood_*/
 *.psv
 *.psv.gz
 *.psv.gz.partial
+*.usv
+*.usv.gz
+*.usv.gz.partial
+sacct_*.gz
 collection.conf
 chunks.tsv
+
+# Derived data and the pseudonym salt
+data/
+
+# PPMS exports: contain names and billing details, never commit
+ppms/
+*ppms*.csv

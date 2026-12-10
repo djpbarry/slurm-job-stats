@@ -1,64 +1,126 @@
 # Plan: SLURM job statistics
 
-Status: agreed design, not yet implemented (2026-12-10). Site facts behind these choices are in `CLAUDE.md` ("SLURM at this site").
+Status (2026-12-10): collection works and has been run for November 2026; the Python stage is planned below and not yet started. Site facts behind these choices (query costs, formats, volumes) are in `CLAUDE.md`, under "SLURM at this site".
 
-> **Update 2026-12-10: focus narrowed to OnDemand jobs.** A whole-cluster dump is too heavy: about 142k jobs a day, and about 3 min of `slurmdbd` time per day queried, even at job level (see `CLAUDE.md`). We now collect only OnDemand jobs, filtered in the query by job name (`sacct --name`). The rest of this plan applies to that subset; the whole-cluster analysis is on hold. **Build the whole pipeline on one month (November 2026) first;** extend to one or two years only if the results look promising. Before going back past December 2026, check with the HPC team for retired OnDemand apps, which `config/ondemand_apps.txt` won't list.
+## Scope
+
+- **Pilot: November 2026.** Build the whole pipeline on one month, then extend to one or two years if the results look promising.
+- **Two collections per period:**
+  - all jobs at job level (`-n all -X -d 7`), for the whole-cluster picture
+  - OnDemand jobs with steps (the default), for requested vs used detail
+- **Before going back past December 2026:** ask the HPC team about retired OnDemand apps, which `config/ondemand_apps.txt` won't list, and warn them about the `slurmdbd` load (cost grows with how far back a query starts; at most 31 days per query).
+- **PPMS is included from the pilot onwards** (see "Stage 3: PPMS" below).
 
 ## Decisions
 
 | Topic | Decision |
 |---|---|
-| Time range | Last 12 months, binned by month |
-| Usage data | Collect job steps too (MaxRSS, TotalCPU, TRESUsageInMax), for requested vs used |
-| Lab / group | SLURM `Account` (`u_<labhead>`); Unix `Group` is useless here |
-| Where Python runs | Locally (Windows, `win-64` pixi env), on dumps copied from the HPC |
+| Lab / group | SLURM `Account` (`u_<labhead>`); the Unix `Group` field is useless here |
+| Where Python runs | Locally (Windows, 128 GB RAM, `win-64` pixi env), on dumps copied from the HPC |
 | Plots | Static PNG/PDF |
-| Anonymity | Plots show only aggregates (job counts, core-hours, "unique users", "unique accounts"), never names or per-user/per-lab labels |
+| Anonymity | No names in any output. Show counts of unique users and accounts, plus unlabelled per-account distributions (see below) |
+| Assigning jobs to periods | Job counts by start date. Core-hours and GPU-hours split in proportion to the time inside each period. Never-started jobs counted separately |
+| CPU efficiency | `TotalCPU / (elapsed × CPUs)`, reported against both allocated CPUs (main figure) and requested CPUs. Allocated is often 2× requested because of hyperthreads |
+| Requested vs allocated | Requests from `ReqTRES`, allocations from `AllocTRES`; flag jobs where `ReqCPUS` disagrees with `ReqTRES` |
 
-## Stage 1: extraction (`scripts/collect_sacct.sh`, run on the HPC by Dave)
+### Per-account detail (decision 3, agreed 2026-12-10)
 
-- Arguments: start date, end date, output directory (outside the repo).
-- Loops over **weekly** chunks. At a rough guess from job IDs, the cluster runs 0.5–1M jobs a month, and with steps a monthly query would be large and heavy on the database. Each chunk is piped through `gzip`. Chunks that already exist are skipped, so a run can be resumed.
-- `sacct -a -P --delimiter='|' -S <start> -E <end>` without `-X`, so the output holds job and step rows.
-- Fields: `JobIDRaw, JobID, User, Account, Group, Partition, QOS, JobName, State, ExitCode, Submit, Eligible, Start, End, ElapsedRaw, TimelimitRaw, NNodes, NodeList, ReqCPUS, AllocCPUS, ReqMem, ReqTRES, AllocTRES, CPUTimeRAW, TotalCPU, MaxRSS, TRESUsageInMax, WorkDir, SubmitLine`.
-- Writes `metadata.txt` with the command, SLURM version, hostname and run time.
-- Read-only: only `sacct` and `sinfo`; no `scontrol update`, `scancel` and so on.
+- Unlabelled distributions and concentration figures are allowed, e.g. "the top 10% of accounts use X% of GPU-hours", or a histogram of GPU-hours per account. No names, no labelled ranks.
+- Small-number suppression applies only to plots shared beyond the HPC/core team. In those, any breakdown with fewer than 5 distinct users is shown as "<5", because a single heavy user in a small group could be identified.
 
-## Stage 2: parse and plot (Python, local)
+## Stage 1: collection (`scripts/collect_sacct.sh`), done
 
-Raw dumps contain usernames and paths, so they stay outside the repo (paths given on the command line), as do all derived data.
+On the HPC, run by Dave:
 
-1. **Parse** each chunk on its own, to keep memory low:
-   - split the job rows from the step rows
-   - reduce the steps to per-job peaks (max RSS, summed TotalCPU)
-   - parse the TRES strings into `cpu`, `mem`, `gpu` columns
-   - expand the node lists
-   - classify each job: OnDemand plus its app (`^sys/dashboard/(sys|dev)/([^/]+)`), array (`_` in `JobID`), interactive (from `SubmitLine`: `srun`/`salloc`) or batch
-2. **Pseudonymise:** replace `User` and `Account` with salted hashes. The salt lives in a local file outside the repo. Hashed IDs stay stable across runs, so "unique users" counts and the later PPMS join still work.
-3. **Combine** the chunks, deduplicate on `JobIDRaw` (keeping the latest record), and write one Parquet job table.
-4. **Node types:** `config/nodes.toml`, built from `sinfo -N` output, maps nodes to types (CPU, high-memory, GPU model).
-5. **Plots** (monthly):
-   - jobs, core-hours and GPU-hours by partition and by node type
-   - unique users and unique accounts
-   - OnDemand share of jobs, users and core-hours, by app
-   - requested vs used CPU, memory and time, as ratio distributions
-   - queue wait times
-   - job-size distributions
+```bash
+bash scripts/collect_sacct.sh -s 2026-11-01 -e 2026-12-01 -n all -X -d 7 -o ../all_2026-11
+bash scripts/collect_sacct.sh -s 2026-11-01 -e 2026-12-01 -o ../ood_2026-11
+```
 
-Proposed layout: `src/slurm_job_stats/` (`parse.py`, `pseudonymise.py`, `plots.py`, `cli.py`), `tests/` with small **synthetic** fixtures (never real data), and pixi tasks `parse`, `plot` and `test`.
+## Stage 2: Python (local)
 
-Dependencies to add (needs Dave's OK): `python`, `pandas`, `pyarrow`, `matplotlib`, `pytest`, plus `python-hostlist` for node lists (check it's on conda-forge, otherwise take it from PyPI or write a small parser).
+1. **Parse** each chunk:
+   - Split job rows from step rows (`JobIDRaw` containing `.`). Each step row's parent job is the part of `JobIDRaw` before the `.`, so steps can be grouped under their job.
+   - Per job, from the steps: peak `MaxRSS` (bytes) and `TotalCPU`.
+   - Split `ReqTRES` and `AllocTRES` into cpu, mem, gres/gpu and billing columns.
+   - Convert times to seconds. `TotalCPU` is `[D-]HH:MM:SS`, or `MM:SS.mmm` for small values. `ElapsedRaw` and `CPUTimeRAW` are already seconds, `TimelimitRaw` is minutes.
+   - Normalise `State` to its first word (e.g. `CANCELLED by 123` becomes `CANCELLED`).
+   - Map nodes to node types (below).
+   - Classify each job:
+     - OnDemand, with the app from `JobName`
+     - Nextflow (`nf-` names, `sbatch .command.run`)
+     - array (`JobID` has the form `123_45`)
+     - interactive (`srun`/`salloc` in `SubmitLine`)
+     - `--wrap`
+     - other `sbatch`
+   - Pull the requested time and GPU type out of `SubmitLine` where useful, then drop `SubmitLine` and `WorkDir`: they contain usernames and email addresses.
+2. **Deduplicate** on `JobIDRaw`, since jobs repeat across chunks.
+3. **Pseudonymise** `User` and `Account` with a salted hash. The salt lives in a local file outside the repo.
+4. **Save** one Parquet job table per collection, outside the repo. pandas is enough at about 3M rows a month; for a year (about 40M rows), consider DuckDB or polars.
+5. **Analyse and plot** (November in daily and weekly bins; monthly once there are more months):
+   - **OnDemand's share of the cluster:** jobs, unique users and accounts, core-hours and GPU-hours, by app and node type.
+   - **OnDemand sessions:**
+     - requested vs used CPU and memory
+     - actual duration vs time limit (including raised limits)
+     - sessions that never started
+     - GPUs held by sessions with low CPU and memory use
+   - **Whole cluster:**
+     - job types
+     - partitions and node types
+     - use as a share of capacity
+     - queue waits
+     - job-size distributions
 
-## Stage 3: PPMS correlation (later)
+**Layout:** `src/slurm_job_stats/` (`parse.py`, `pseudonymise.py`, `analyse.py`, `plots.py`, `cli.py`), `tests/` with synthetic rows modelled on the real formats (never real data), `config/` and pixi tasks.
 
-- Bookings come from the PPMS API or a CSV export.
-- Mapping PPMS users to Unix usernames is personal data and stays outside the repo. The PPMS side is hashed with the same salt.
-- Example questions: HPC use around microscope sessions, compute per instrument, lag from acquisition to processing.
+**Dependencies** (need Dave's OK): `python`, `pandas`, `pyarrow`, `matplotlib`, `pytest`. Nearly all `NodeList` values are single nodes, so a small node-list parser of our own will do, without `python-hostlist`.
+
+## Stage 3: PPMS
+
+Format details are in `CLAUDE.md`, under "PPMS data".
+
+1. **Exports:** one month at a time, because PPMS caps exports at 15,000 rows. October and November 2026 are now in `ppms/` (gitignored): about 3,650 and 3,880 sessions, with no truncation. October is there to show the lag from acquisition to compute.
+2. **Parse:**
+   - skip the title and footer
+   - session start = `Date` + `Hour`
+   - use `Length used`, falling back to `Length booked`
+   - classify each system as an acquisition instrument or an analysis workstation, using a small config file in `config/`
+   - drop `Amount*`, `Account number`, `Notes`, `SE` and `Project`
+3. **Joins:**
+   - **Lab level:** PPMS `Group` to SLURM `Account` (`TurnerJ` becomes `u_turnerj`). Measure the match rate and fix the exceptions in a mapping file.
+   - **User level:** PPMS has no login IDs. Crick usernames are built from the surname plus first initial: the sacct samples suggest the first 6 letters of the surname, spaces and hyphens removed, plus the first initial, with a digit or extra letter added when that's taken (e.g. `zhangw1`).
+     - **Matching:** normalise each PPMS "Surname Firstname" (strip accents, spaces, hyphens and apostrophes), generate candidate usernames, and accept a match only when exactly one SLURM username fits *and* it belongs to the matching lab (PPMS `Group` = SLURM `Account`).
+     - **Unmatched or ambiguous users** stay lab-level only.
+     - **Report** the match rate, plus a list of unmatched names for Dave to check, kept outside the repo.
+     - **Storage:** the mapping is personal data and stays outside the repo.
+   - Both sides are pseudonymised with the same salt after normalising, so the joins still work on hashed IDs.
+4. **Questions:**
+   - Per lab (unlabelled): microscope hours vs HPC core-hours and GPU-hours.
+   - Lag: HPC and OnDemand activity in the days after acquisition sessions.
+   - Which instruments lead to the most compute (needs the user-level join).
+   - Analysis workstations (CALM Stations, VMs) vs OnDemand desktops: are users moving from one to the other?
+
+## Node types (`sinfo`, 2026-12-10)
+
+Each node is in exactly one partition. "CPUs" are hardware threads, as `sinfo` counts them; memory is in MB.
+
+| Partition | Nodes | CPUs/node | Mem/node | GPUs/node | Node type |
+|---|---|---|---|---|---|
+| `ncpu` (default) | 91: cn002–cn095, minus cn004, cn092, cn093 | 256 | 2,048,000 | none | CPU |
+| `nint` | 2: cn092, cn093 | 256 | 2,048,000 | none | CPU (interactive) |
+| `nhmem` | 2: hn000–hn001 | 256 | 4,126,426 | none | high-memory |
+| `ga100` | 38: ga100–ga137 | 256 | 2,048,000 | 4× A100 80GB | A100 |
+| `gh100` | 16: gh100–gh115 | 144 | 2,048,000 | 4× H100 80GB | H100 |
+| `gl40` | 17: gl400–gl418, minus gl410, gl411 | 64 | 1,024,000 | 4× L40 | L40 |
+| `vis` | 2: gl410, gl411 | 64 | 1,024,000 | 4× L40 | L40 (visualisation) |
+
+Capacity: 37,568 CPUs and 292 GPUs (152 A100, 64 H100, 76 L40). This is a snapshot from 2026-12-10; nodes that were down when `sinfo` ran (e.g. cn001, cn004) aren't listed. The parser maps node names to types by prefix (`cn`, `hn`, `ga`, `gh`, `gl`), with partition as a fallback.
 
 ## Order of work
 
-1. Bash script. Dave runs it for one week first to check speed and size, then for 12 months.
-2. Dave runs `sinfo -N -h -o "%N|%P|%c|%m|%G|%f"` and the OnDemand app count (commands in the chat of 2026-12-10), to fill `config/nodes.toml`.
-3. pixi dependencies (needs a "yes"), then the parser and its tests on synthetic data.
-4. Plots.
-5. PPMS.
+1. ~~Collection script~~, done and run for November.
+2. ~~pixi dependencies~~, added by Dave.
+3. SLURM parser, pseudonymisation and tests.
+4. PPMS parser, the Group-to-Account join and its match rate.
+5. Analysis and plots for November, SLURM and PPMS.
+6. Review with Dave, then extend the period.

@@ -11,16 +11,18 @@ Read `WORKING_AGREEMENT.md` before acting. It is the authority on what Claude ma
 - Installing or changing environments (`pixi install/add/lock/...`, editing `pixi.toml`) needs a "yes" first. Never hand-edit `pixi.lock`.
 - Scratch scripts and outputs go in the session scratchpad, never in the repo.
 - Keep this file in step when behaviour, flags or plans change.
-
-- SLURM access is read-only: never write code that cancels or modifies jobs. Don't commit real job data, because it identifies other users.
+- SLURM access is read-only: never write code that cancels or modifies jobs.
+- Never commit real SLURM or PPMS data: it identifies people. `.gitignore` covers the dump folders, `*.psv*` and `ppms/`. Tests use synthetic data only.
 
 ## Current state
 
-The repo is a fresh skeleton with no commits yet: a pixi workspace (`pixi.toml`, conda-forge channel, `win-64` platform only) with no dependencies, no tasks and no source code. Nothing can be built, linted or tested yet. Update this file once code, dependencies and pixi tasks exist.
+- **Done:** `scripts/collect_sacct.sh` (run on the HPC by Dave) and `config/ondemand_apps.txt`. The pixi environment is installed.
+- **Not started:** the Python package, the pixi tasks and the tests.
+- Update this section as code and pixi tasks appear.
 
 ## Plan
 
-The agreed design is in `docs/plan.md`: a bash `sacct` extractor run on the HPC, Python run locally to parse, pseudonymise and make static plots, and a later PPMS correlation. Keep it up to date as work progresses. Plots show only aggregates (unique users and unique accounts, never names).
+The agreed design is in `docs/plan.md`: a bash `sacct` extractor run on the HPC, then Python run locally to parse, pseudonymise, join with PPMS microscope bookings and make static plots. Keep it up to date as work progresses. Plots show only aggregates (unique users and unique accounts, never names).
 
 ## SLURM at this site (checked 2026-12-10)
 
@@ -34,8 +36,15 @@ The agreed design is in `docs/plan.md`: a bash `sacct` extractor run on the HPC,
 - **November 2026 volumes:** 1,192 `bc_desktop` jobs. All jobs at job level, in weekly chunks: 3.2M rows in total (including jobs repeated across chunks), 125 MB gzipped (about 40 bytes per row), 12 min of queries. Chunk times fell from 266 s to 26 s as the chunk start got closer to the query date, as the cost rule above predicts.
 - A time-window query (`-S`/`-E`) returns every job that was running at any point in the window, so long jobs appear in more than one monthly chunk. Deduplicate on `JobIDRaw`.
 
+## PPMS data (checked 2026-12-10)
+
+- Export: "Detailed list of sessions" CSV, saved under `ppms/` (gitignored: it holds names and billing details). It is UTF-8 with a BOM. Line 1 is a title, line 2 the header; the first column has no name and holds the session ID. Dates are `dd/mm/yyyy`, `Hour` is `H:MM`, and `Length booked`/`Length used` are in minutes. `Amount*` has a trailing `*`.
+- **PPMS caps exports at 15,000 rows,** with a footer saying so. The first file asked for all of 2026 but stops on 2026-04-27. Export one month at a time.
+- `User` is "Surname Firstname", with no Unix username, so user-level joins to SLURM need a mapping. `Group` looks like `TurnerJ`, which appears to match the SLURM account `u_turnerj`. Some groups are hyphenated or longer, so check how many match.
+- 59 systems: acquisition instruments, plus analysis workstations (`CALM Station 1–3`, `VM_IM`, `VM_IM_2`, `Livecyte Analysis PC`, `Mac mini (HREM prossesing)`). 27% of sessions have `Length booked` = 0 (mostly the CALM Stations).
+
 ## Environment
 
-- Local machine: Windows, CPU only, with pixi installed (`~\.pixi\bin`). The pixi environment has not been installed (no `.pixi/`).
+- Local machine: Windows, CPU only, 128 GB RAM, with pixi installed (`~\.pixi\bin`). The environment is installed: Python 3.15 from conda-forge, and pandas, pyarrow, matplotlib and pytest from PyPI. There is no `python` on the plain PATH, so run Python through pixi.
 - Allowed local checks without installing anything: `python -m py_compile <file>` and `pixi run --no-install …`.
 - Judging by the repo name, the tool will analyse SLURM job statistics. SLURM commands cannot run locally. Real runs happen on the HPC and Dave runs them. Running on Linux will need `linux-64` added to `platforms` in `pixi.toml`, which needs Dave's approval.

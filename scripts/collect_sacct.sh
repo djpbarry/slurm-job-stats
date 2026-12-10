@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Dump SLURM accounting records (all users) with sacct, one gzipped
-# pipe-separated file per time chunk. By default only OnDemand jobs (job names
+# delimited text file per time chunk. By default only OnDemand jobs (job names
 # listed in config/ondemand_apps.txt) are fetched, with their job steps.
 #
 # Read-only: only calls sacct. Chunks that already exist are skipped, so an
@@ -29,9 +29,13 @@
 # Example (OnDemand jobs for November 2026):
 #   ./collect_sacct.sh -s 2026-11-01 -e 2026-12-01 -o /path/outside/repo/ood_2026-11
 #
-# Output per chunk: sacct_<start>_<end>.psv.gz, with a header row. Fields are
-# separated by '|'. SubmitLine is the last field because it is free text that
-# may itself contain '|'. sacct returns every job that was running at any
+# Output per chunk: sacct_<start>_<end>.usv.gz, with a header row. Fields are
+# separated by the ASCII unit separator (0x1F), not '|': job names, paths and
+# submit lines do contain '|' here. Free-text fields (SubmitLine, JobName) can
+# also contain newlines, so one record may span several lines; the parser
+# rejoins lines until a record has all its fields. To eyeball a file:
+#   gzip -dc FILE | tr '\037' '|' | less -S
+# sacct returns every job that was running at any
 # point in the chunk, so long jobs appear in more than one chunk; the Python
 # parser deduplicates on JobIDRaw. An output directory holds one kind of
 # collection only (same names, steps setting and fields): the script refuses
@@ -97,7 +101,8 @@ if [[ "$NAMES_FILE" != "all" ]]; then
     [[ "$NAMES" != *" "* ]] || { echo "Job names must not contain spaces ($NAMES_FILE)." >&2; exit 1; }
 fi
 
-SACCT_ARGS=(-a --parsable2 --delimiter='|' --noconvert -o "$FIELDS")
+DELIM=$'\x1f'   # ASCII unit separator; '|' occurs inside job names here
+SACCT_ARGS=(-a --parsable2 --delimiter="$DELIM" --noconvert -o "$FIELDS")
 (( STEPS )) || SACCT_ARGS+=(-X)
 [[ -z "$NAMES" ]] || SACCT_ARGS+=(--name="$NAMES")
 
@@ -107,6 +112,7 @@ mkdir -p "$OUTDIR"
 # that already exist are skipped rather than re-fetched.
 SIGNATURE="names=${NAMES:-ALL}
 steps=$STEPS
+delimiter=0x1f
 fields=$FIELDS"
 if [[ -f "$OUTDIR/collection.conf" ]]; then
     if [[ "$(cat "$OUTDIR/collection.conf")" != "$SIGNATURE" ]]; then
@@ -145,7 +151,7 @@ while [[ "$chunk_start" < "$END" ]]; do
         [[ "$chunk_end" < "$END" ]] || chunk_end="$END"
     fi
 
-    out="$OUTDIR/sacct_${chunk_start}_${chunk_end}.psv.gz"
+    out="$OUTDIR/sacct_${chunk_start}_${chunk_end}.usv.gz"
     if [[ -s "$out" ]]; then
         echo "skip  $chunk_start to $chunk_end (already have $(basename "$out"))" >&2
     else

@@ -6,5 +6,14 @@ platforms = ["win-64"]
 version = "0.1.0"
 
 [tasks]
+test = "python -m pytest tests"
+parse-sacct = "python -m slurm_job_stats sacct"
 
 [dependencies]
+python = ">=3.15.2,<3.16"
+
+[pypi-dependencies]
+pandas = ">=3.1.2, <4"
+pyarrow = ">=26.0.1, <27"
+matplotlib = ">=3.11.2, <4"
+pytest = ">=9.2.0, <10"

@@ -1,0 +1,19 @@
+# Node-name prefix -> node type, from `sinfo -N` on 2026-12-10 (see docs/plan.md).
+# Each node is in exactly one partition. The partition is the fallback for jobs
+# with no nodes (never started).
+
+[prefix]
+cn = "CPU"
+hn = "High-memory"
+ga = "A100"
+gh = "H100"
+gl = "L40"
+
+[partition]
+ncpu = "CPU"
+nint = "CPU"
+nhmem = "High-memory"
+ga100 = "A100"
+gh100 = "H100"
+gl40 = "L40"
+vis = "L40"

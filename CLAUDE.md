@@ -44,7 +44,13 @@ Run Python as `pixi run python -m …` from the repo root: the package is a plai
 ## Current state
 
 - **Done:** collection script, SLURM parser and pseudonymisation, PPMS parser and user matching, the November analysis and figures (`data/report_2026-11/`), with tests.
-- **Next:** review the November report with Dave, then extend the period (see `docs/plan.md`).
+- **Next:** review the November report with Dave, then extend the period (see `docs/plan.md`). Paused here on 2026-12-10.
+- **Open questions, waiting on Dave:**
+  - His review of `data/report_2026-11/` (what to drop, add or reframe).
+  - What caused the drop on 15–16 November (maintenance?). If it was maintenance, shade it on the time-series figures.
+  - Small-number suppression (show "<5" for groups of fewer than 5 users, per `docs/plan.md`) isn't implemented. Add a `--public` report option before sharing beyond the team?
+  - Add a `report = "python -m slurm_job_stats report"` pixi task (needs his OK, since it edits `pixi.toml`).
+  - Tell the HPC team about the 1,035 runaway jobs in slurmdbd. Cleaning them up needs admin rights, so it's their call.
 - November 2026 headlines (after capping runaways):
   - Mean use of capacity was 34% of CPUs and 58% of GPUs. Use dips sharply on 15–16 Nov (cause unknown).
   - Top 10% of accounts: 74% of core-hours, 76% of GPU-hours.

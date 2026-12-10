@@ -71,9 +71,9 @@ bash scripts/collect_sacct.sh -s 2026-11-01 -e 2026-12-01 -o ../ood_2026-11
      - queue waits
      - job-size distributions
 
-**Layout:** `src/slurm_job_stats/` (`parse.py`, `pseudonymise.py`, `analyse.py`, `plots.py`, `cli.py`), `tests/` with synthetic rows modelled on the real formats (never real data), `config/` and pixi tasks.
+**Layout (as built):** top-level package `slurm_job_stats/` with no `pyproject.toml` (`sacct.py`, `ppms.py`, `pseudonymise.py`, `nodes.py`, `analyse.py`, `plots.py`, `report.py`, `__main__.py`); `tests/` with synthetic rows modelled on the real formats (never real data); `config/`; pixi tasks. See "Code layout" in `CLAUDE.md`.
 
-**Dependencies** (need Dave's OK): `python`, `pandas`, `pyarrow`, `matplotlib`, `pytest`. Nearly all `NodeList` values are single nodes, so a small node-list parser of our own will do, without `python-hostlist`.
+**Dependencies** (added by Dave): `python`, `pandas`, `pyarrow`, `matplotlib`, `pytest`. Nearly all `NodeList` values are single nodes, so a small node-list parser of our own will do, without `python-hostlist`.
 
 ## Stage 3: PPMS
 

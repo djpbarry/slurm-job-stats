@@ -2,6 +2,8 @@
 
 Status: agreed design, not yet implemented (2026-12-10). Site facts behind these choices are in `CLAUDE.md` ("SLURM at this site").
 
+> **Update 2026-12-10: focus narrowed to OnDemand jobs.** A whole-cluster dump is too heavy: about 142k jobs a day, and about 3 min of `slurmdbd` time per day queried, even at job level (see `CLAUDE.md`). We now collect only OnDemand jobs, filtered in the query by job name (`sacct --name`). The rest of this plan applies to that subset; the whole-cluster analysis is on hold. **Build the whole pipeline on one month (November 2026) first;** extend to one or two years only if the results look promising. Before going back past December 2026, check with the HPC team for retired OnDemand apps, which `config/ondemand_apps.txt` won't list.
+
 ## Decisions
 
 | Topic | Decision |

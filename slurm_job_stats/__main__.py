@@ -20,6 +20,7 @@ def _sacct(args: argparse.Namespace) -> None:
     raw, stats = sacct.read_collection(args.input_dir)
     print(f"Read {stats.files} file(s): {stats.records:,} records "
           f"({stats.multiline_records:,} spanning several lines), "
+          f"{stats.recovered_records:,} with the delimiter inside JobName/SubmitLine rebuilt, "
           f"{stats.malformed_records:,} malformed and dropped, "
           f"{stats.duplicate_records:,} repeated across chunks and dropped.")
     if stats.malformed_records:

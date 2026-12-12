@@ -59,6 +59,20 @@ def test_clean_types_and_classification(tmp_path):
     assert s.loc[2, "institution"] == "UCL" and pd.isna(s.loc[0, "institution"])
 
 
+def test_clean_reads_hours_past_midnight_as_next_day(tmp_path):
+    late = ["105,20/04/2026,24:15,345,0,Scope A,Testperson Alice,LaboneA,,CC1,,, ,£0,,,,,"]
+    raw, _ = ppms.read_exports([write_export(tmp_path / "a.csv", late)])
+    s = ppms.clean(raw, analysis_systems=frozenset())
+    assert s.loc[0, "start"] == pd.Timestamp("2026-04-21 00:15")
+
+
+def test_clean_rejects_unreadable_hour(tmp_path):
+    bad = ["106,20/04/2026,noon,60,60,Scope A,Testperson Alice,LaboneA,,CC1,,, ,£0,,,,,"]
+    raw, _ = ppms.read_exports([write_export(tmp_path / "a.csv", bad)])
+    with pytest.raises(ValueError, match="H:MM"):
+        ppms.clean(raw, analysis_systems=frozenset())
+
+
 @pytest.mark.parametrize("group, account", [
     ("TurnerJ", "u_turnerj"),
     ("TurnerJ(UCL)", "u_turnerj"),

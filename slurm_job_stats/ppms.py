@@ -94,7 +94,14 @@ def clean(raw: pd.DataFrame, analysis_systems: frozenset[str] | None = None) -> 
     if analysis_systems is None:
         analysis_systems = load_analysis_systems()
     out = pd.DataFrame({"session_id": raw["session_id"].astype("int64")})
-    out["start"] = pd.to_datetime(raw["date"] + " " + raw["hour"], format="%d/%m/%Y %H:%M")
+    # PPMS writes times past midnight as 24:xx (seen: 24:00, 24:15), so add the
+    # hour to the date rather than parsing "H:MM" as a clock time.
+    hm = raw["hour"].str.extract(r"^\s*(\d{1,2}):(\d\d)\s*$").astype("float64")
+    if hm.isna().any().any():
+        bad = raw.loc[hm.isna().any(axis=1), "hour"].iloc[0]
+        raise ValueError(f"PPMS 'Hour' not in H:MM form: {bad!r}")
+    out["start"] = (pd.to_datetime(raw["date"], format="%d/%m/%Y")
+                    + pd.to_timedelta(hm[0] * 60 + hm[1], unit="min"))
     out["booked_min"] = pd.to_numeric(raw["booked_min"], errors="coerce")
     out["used_min"] = pd.to_numeric(raw["used_min"], errors="coerce")
     out["minutes"] = out["used_min"].fillna(out["booked_min"])

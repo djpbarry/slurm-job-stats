@@ -10,6 +10,10 @@ Older dumps (.psv.gz) used '|', which also occurs inside job names: those can
 still be read, but a record with a '|' in a field has too many fields and is
 dropped and counted as malformed.
 
+The 0x1F delimiter itself occurs in some job names (and so in their submit
+lines). Such a record has too many fields; it is rebuilt by finding the State
+column (see `_recoverer`) and counted as recovered.
+
 `clean` turns the raw text into one row per job: job steps (rows whose
 JobIDRaw contains '.') are reduced to per-job usage, TRES strings become
 numeric columns, and free-text fields that can identify people (JobName,
@@ -50,11 +54,51 @@ class ReadStats:
     records: int = 0
     multiline_records: int = 0
     malformed_records: int = 0
+    recovered_records: int = 0
     duplicate_records: int = 0
 
     def add(self, other: ReadStats) -> None:
         for f in fields(self):
             setattr(self, f.name, getattr(self, f.name) + getattr(other, f.name))
+
+
+_STATE_RE = re.compile(
+    r"(?:BOOT_FAIL|CANCELLED|COMPLETED|DEADLINE|FAILED|NODE_FAIL|OUT_OF_MEMORY|PENDING"
+    r"|PREEMPTED|REQUEUED|RESIZING|REVOKED|RUNNING|SUSPENDED|TIMEOUT)\b")
+_TIME_RE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d|None|Unknown")
+
+
+def _recoverer(columns: list[str]):
+    """A function that rebuilds a record whose JobName and/or SubmitLine contain
+    the delimiter itself (seen in 2026: some pipeline puts 0x1F in job names),
+    or None if the header doesn't have the expected layout.
+
+    The columns before JobName and between JobName and SubmitLine are fixed, so
+    the record splits unambiguously once State is found: the position after
+    JobName where State, Submit and Start all look right. A record is rebuilt
+    only when exactly one such position exists; otherwise it stays malformed.
+    """
+    try:
+        name, state, submit, start, last = (columns.index(c) for c in
+                                            ("JobName", "State", "Submit", "Start", "SubmitLine"))
+    except ValueError:
+        return None
+    if state != name + 1 or last != len(columns) - 1 or not (state < submit < start < last):
+        return None
+    middle = last - state  # fields from State up to, not including, SubmitLine
+
+    def recover(parts: list[str]) -> list[str] | None:
+        fits = [j for j in range(state, len(parts) - middle)
+                if _STATE_RE.match(parts[j])
+                and _TIME_RE.fullmatch(parts[j + submit - state])
+                and _TIME_RE.fullmatch(parts[j + start - state])]
+        if len(fits) != 1:
+            return None
+        j = fits[0]
+        return (parts[:name] + [UNIT_SEP.join(parts[name:j])] + parts[j:j + middle]
+                + [UNIT_SEP.join(parts[j + middle:])])
+
+    return recover
 
 
 def read_dump(path: Path) -> tuple[pd.DataFrame, ReadStats]:
@@ -74,14 +118,19 @@ def read_dump(path: Path) -> tuple[pd.DataFrame, ReadStats]:
         # next line (a newline in the last field), so it ends only when the next
         # record starts.
         record_start = re.compile(rf"\d+(?:\.[\w+-]+)?{re.escape(delim)}")
+        recover = _recoverer(columns) if delim == UNIT_SEP else None
 
         def finish(record: str) -> None:
-            if record.count(delim) == expected:
-                rows.append(record.split(delim))
-                stats.records += 1
-                stats.multiline_records += "\n" in record
-            else:
-                stats.malformed_records += 1
+            parts = record.split(delim)
+            if len(parts) - 1 != expected:
+                parts = recover(parts) if recover and len(parts) - 1 > expected else None
+                if parts is None:
+                    stats.malformed_records += 1
+                    return
+                stats.recovered_records += 1
+            rows.append(parts)
+            stats.records += 1
+            stats.multiline_records += "\n" in record
 
         buf: str | None = None
         for line in fh:

@@ -37,6 +37,33 @@ def test_read_rejoins_newlines_in_first_and_last_fields_before_a_step_row(tmp_pa
     assert (stats.records, stats.multiline_records, stats.malformed_records) == (2, 1, 0)
 
 
+def test_read_rebuilds_records_with_the_delimiter_in_jobname_and_submitline(tmp_path):
+    name = "pipe\x1fstep\x1f3"
+    job = batch_job("2201", name, f"sbatch -J pipe\x1fstep\x1f3 --wrap 'x\x1fy'")
+    path = write_dump(tmp_path / "sacct_2026-06-10_2026-06-17.usv.gz", [job, OOD_NEVER_STARTED])
+
+    raw, stats = sacct.read_dump(path)
+
+    assert (stats.records, stats.recovered_records, stats.malformed_records) == (2, 1, 0)
+    first = raw.iloc[0]
+    assert first["JobName"] == name
+    assert first["SubmitLine"] == "sbatch -J pipe\x1fstep\x1f3 --wrap 'x\x1fy'"
+    assert first["State"] == "COMPLETED"
+    assert raw.iloc[1]["JobIDRaw"] == OOD_NEVER_STARTED["JobIDRaw"]
+    assert raw.iloc[1]["State"] == OOD_NEVER_STARTED["State"]
+
+
+def test_read_leaves_ambiguous_records_malformed(tmp_path):
+    # A job name that itself looks like State and times can't be split safely.
+    fake = "x\x1fCOMPLETED\x1f0:0\x1f2026-06-10T00:00:00\x1f2026-06-10T00:00:00\x1f2026-06-10T00:00:00"
+    job = batch_job("2202", fake, "sbatch run.sh")
+    path = write_dump(tmp_path / "sacct_2026-06-10_2026-06-17.usv.gz", [job])
+
+    raw, stats = sacct.read_dump(path)
+
+    assert (stats.records, stats.recovered_records, stats.malformed_records) == (0, 0, 1)
+
+
 def test_read_old_pipe_format_drops_records_with_pipes(tmp_path):
     good = batch_job("2002", "fine_name", "sbatch run.sh")
     bad = batch_job("2003", "align|chr13)", "sbatch run.sh")

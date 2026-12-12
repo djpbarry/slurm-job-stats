@@ -52,7 +52,8 @@ def test_clean_types_and_classification(tmp_path):
     s = ppms.clean(raw, analysis_systems=frozenset({"Analysis PC"}))
     assert s.loc[0, "start"] == pd.Timestamp("2026-11-03 09:00")
     assert s.loc[1, "start"] == pd.Timestamp("2026-11-03 14:30")
-    assert list(s["minutes"]) == [45, 120, 30, 30]  # used, falling back to booked when blank
+    assert s["minutes"].tolist()[0] == 45 and pd.isna(s.loc[1, "minutes"])  # used only, no booked fallback
+    assert list(s["minutes"].iloc[2:]) == [30, 30]
     assert s.loc[0, "end"] == pd.Timestamp("2026-11-03 09:45")
     assert list(s["system_kind"]) == ["acquisition", "acquisition", "analysis", "acquisition"]
     assert list(s["external"]) == [False, False, True, False]

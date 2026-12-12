@@ -31,17 +31,41 @@ def _md_table(df: pd.DataFrame) -> str:
     return "\n".join(lines)
 
 
+def _pct(df: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
+    """Copy with `columns` formatted as whole percentages (as text, for _md_table)."""
+    out = df.copy()
+    for c in columns:
+        if c in out:
+            out[c] = out[c].map(lambda x: f"{x:.0%}" if c != "OnDemand share of core-hours" else f"{x:.1%}")
+    return out
+
+
 def build(jobs: pd.DataFrame, ood: pd.DataFrame, sessions: pd.DataFrame | None,
-          start: pd.Timestamp, end: pd.Timestamp, outdir: Path, period: str) -> Path:
+          start: pd.Timestamp, end: pd.Timestamp, outdir: Path, period: str,
+          efficiency_start: pd.Timestamp | None = None) -> Path:
+    """Write the report for [start, end).
+
+    Figures that need step usage (CPU and memory efficiency) use only sessions
+    started from `efficiency_start`, if later than `start`.
+    """
     outdir.mkdir(parents=True, exist_ok=True)
     cluster = an.load_cluster()
     jobs = jobs.assign(kind=plots.fold_kinds(jobs["job_kind"]))
+    eff_start = max(start, efficiency_start) if efficiency_start is not None else start
+    eff_period = period if eff_start == start else f"{eff_start:%d %b} to {end - an.DAY:%d %b %Y}"
     md = [f"# SLURM job statistics: {period}", "",
           "Aggregates only. Figures and tables are in this folder.", ""]
+    if eff_start > start:
+        md += [f"CPU and memory efficiency figures cover sessions started from {eff_start:%d %B %Y} "
+               "only: SLURM recorded no step usage before about 18 March 2026.", ""]
 
     # Whole cluster
     usage = an.daily_usage(jobs, start, end, "kind")
-    plots.daily_usage(usage, cluster["capacity"], outdir / "01_cluster_use_by_kind.png", period)
+    bin_days = 7 if (end - start) > pd.Timedelta(days=62) else 1
+    shaded = [p for p in cluster.get("low_use", [])
+              if pd.Timestamp(p["start"]) < end and pd.Timestamp(p["end"]) > start]
+    plots.daily_usage(an.binned_usage(usage, start, bin_days), cluster["capacity"],
+                      outdir / "01_cluster_use_by_kind.png", period, bin_days=bin_days, shaded=shaded, end=end)
     days_total = (end - start) / an.DAY
     util = pd.Series({"CPU": usage["core_hours"].to_numpy().sum() / (cluster["capacity"]["cpus"] * 24 * days_total),
                       "GPU": usage["gpu_hours"].to_numpy().sum() / (cluster["capacity"]["gpus"] * 24 * days_total)})
@@ -57,8 +81,22 @@ def build(jobs: pd.DataFrame, ood: pd.DataFrame, sessions: pd.DataFrame | None,
            f"{len(an.never_started(jobs, start, end)):,}.",
            f"- Mean use of capacity: CPUs {util['CPU']:.0%}, GPUs {util['GPU']:.0%}.",
            f"- Runaway jobs (still RUNNING in slurmdbd past their time limit; counted as running to the limit): "
-           f"{int(started.get('runaway', pd.Series(dtype=bool)).sum()):,}.", "",
-           _md_table(kinds.round()), ""]
+           f"{int(started.get('runaway', pd.Series(dtype=bool)).sum()):,}.",
+           "- Use of capacity counts what jobs were allocated. `sreport cluster utilization` reads higher "
+           "for CPUs and lower for GPUs; its per-user totals match ours, and the CPU difference fits idle "
+           "time in standing reservations being counted as allocated (not yet confirmed).", ""]
+    if shaded:
+        md += ["- Low-use periods (grey on the time series): "
+               + "; ".join(f"{pd.Timestamp(p['start']):%d %b} to "
+                           f"{pd.Timestamp(p['end']) - an.DAY:%d %b %Y} ({p['label']})" for p in shaded) + ".", ""]
+    md += [_md_table(kinds.round()), ""]
+
+    if end - start > pd.Timedelta(days=45):
+        monthly = an.monthly_summary(jobs, usage, start, end, cluster["capacity"])
+        monthly.to_csv(outdir / "monthly.csv")
+        md += ["### By month", "",
+               _md_table(_pct(monthly.round({"core-hours": 0, "GPU-hours": 0}),
+                              ["CPU use", "GPU use", "OnDemand share of core-hours"])), ""]
 
     share = an.share_table(jobs, start, end, jobs["job_kind"] == "ondemand")
     share.to_csv(outdir / "ondemand_share.csv")
@@ -90,19 +128,20 @@ def build(jobs: pd.DataFrame, ood: pd.DataFrame, sessions: pd.DataFrame | None,
                         "Allocated core-hours: requested vs added, all jobs")
 
     # OnDemand
-    apps = an.app_summary(ood, start, end)
+    apps = an.app_summary(ood, start, end, eff_start)
     apps.to_csv(outdir / "ondemand_apps.csv")
     plots.app_sessions(apps, outdir / "07_ondemand_apps.png", period)
     sess = an.add_efficiency(an.in_window(ood, start, end))
-    plots.efficiency_ecdf(sess[sess["used_cpu_s"].notna()], outdir / "08_ondemand_efficiency.png", period)
+    sess_eff = sess[sess["start"] >= eff_start]
+    plots.efficiency_ecdf(sess_eff[sess_eff["used_cpu_s"].notna()], outdir / "08_ondemand_efficiency.png", eff_period)
     breakdown_apps = an.cpu_hours_breakdown(ood, start, end, "ondemand_app")
     breakdown_apps.to_csv(outdir / "cpu_breakdown_by_app.csv")
     plots.cpu_breakdown(breakdown_apps, outdir / "09_ondemand_cpu_breakdown.png", period,
                         "OnDemand allocated core-hours: requested vs added")
     plots.time_used(sess, outdir / "10_ondemand_time_used.png", period)
-    bands = an.gpu_hours_by_cpu_eff(ood, start, end)
+    bands = an.gpu_hours_by_cpu_eff(ood, eff_start, end)
     bands.to_csv(outdir / "ondemand_gpu_hours_by_cpu_eff.csv")
-    plots.gpu_idle(bands, outdir / "11_ondemand_gpu_idle.png", period)
+    plots.gpu_idle(bands, outdir / "11_ondemand_gpu_idle.png", eff_period)
     sess_core_h = an.split_by_day(ood, start, end, ["job_id"]).groupby("job_id")["core_hours"].sum()
     top5 = an.top_share(sess_core_h, 0.05)
     long_share = (sess["elapsed_s"] > 7 * 86400).mean()
@@ -112,18 +151,25 @@ def build(jobs: pd.DataFrame, ood: pd.DataFrame, sessions: pd.DataFrame | None,
            f"- Share of the cluster: {share.loc['jobs started', 'share']:.1%} of jobs, "
            f"{share.loc['users', 'share']:.0%} of users, {share.loc['core-hours', 'share']:.1%} of core-hours, "
            f"{share.loc['GPU-hours', 'share']:.1%} of GPU-hours.",
-           f"- Median session: CPU used / allocated {sess['cpu_eff_alloc'].median():.1%}, "
-           f"peak memory / allocated {sess['mem_eff_alloc'].median():.1%}.",
+           f"- Median session{'' if eff_start == start else f' ({eff_period})'}: CPU used / allocated "
+           f"{sess_eff['cpu_eff_alloc'].median():.1%}, peak memory / allocated {sess_eff['mem_eff_alloc'].median():.1%}.",
            f"- The top 5% of sessions by core-hours hold {top5:.0%} of OnDemand core-hours; "
            f"{long_share:.1%} of sessions ran longer than 7 days.",
            f"- {added:.0%} of OnDemand allocated core-hours are CPUs beyond those requested; "
            f"{added_mem:.0%} were added to cover memory requests.",
-           f"- GPU-hours held by sessions using under 1% of their CPUs: "
+           f"- GPU-hours held by sessions using under 1% of their CPUs{'' if eff_start == start else f' ({eff_period})'}: "
            f"{bands.get('<1%', 0):,.0f} of {bands.sum():,.0f} ({bands.get('<1%', 0) / bands.sum():.0%}).",
            "", _md_table(apps), ""]
 
     # PPMS
     if sessions is not None:
+        # Actual use only: sessions with no recorded use (including every session on
+        # systems that never record use) are left out.
+        in_period = (sessions["start"] >= start) & (sessions["start"] < end)
+        no_use = in_period & ~(sessions["minutes"] > 0)
+        no_use_systems = (sessions.groupby("system")["minutes"].sum().le(0).sum()
+                          if "system" in sessions else 0)
+        sessions = sessions[sessions["minutes"] > 0]
         labs = an.lab_comparison(sessions, jobs, start, end)
         plots.lab_scatter(labs, outdir / "12_ppms_labs.png", period)
         act = an.activity_around_sessions(sessions, jobs, start, end)
@@ -135,6 +181,8 @@ def build(jobs: pd.DataFrame, ood: pd.DataFrame, sessions: pd.DataFrame | None,
         corr = labs[(labs["acquisition_hours"] > 0) & (labs["core_hours"] > 0)][["acquisition_hours", "core_hours"]]
         rho = corr.rank().corr().iloc[0, 1] if len(corr) > 2 else float("nan")
         md += ["## PPMS", "",
+               f"- Only sessions with recorded use count: {int(no_use.sum()):,} sessions with none were left out, "
+               f"including all sessions on {int(no_use_systems)} systems that never record use.",
                f"- Sessions in period: {len(ps):,} by {ps['ppms_user'].nunique():,} PPMS users in "
                f"{ps['account'].nunique():,} labs; {ps['user'].notna().mean():.0%} of sessions have a matched HPC user.",
                f"- Labs with microscope sessions: {(labs['acquisition_hours'] + labs['analysis_hours'] > 0).sum()}, "

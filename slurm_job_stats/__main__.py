@@ -3,7 +3,7 @@
 python -m slurm_job_stats sacct DUMP_DIR -o OUT.parquet
 python -m slurm_job_stats ppms PPMS_CSV_OR_DIR... -s DUMP_DIR -o OUT.parquet
 python -m slurm_job_stats report --jobs ALL.parquet --ondemand OOD.parquet [--ppms PPMS.parquet] \
-    --start 2026-11-01 --end 2026-12-01 -o OUT_DIR
+    --start 2026-11-01 --end 2026-12-01 [--efficiency-start DATE] -o OUT_DIR
 """
 
 from __future__ import annotations
@@ -93,7 +93,8 @@ def _report(args: argparse.Namespace) -> None:
     ood = pd.read_parquet(args.ondemand)
     sessions = pd.read_parquet(args.ppms) if args.ppms else None
     period = args.label or f"{start:%d %b %Y} to {end - pd.Timedelta(days=1):%d %b %Y}"
-    summary = report.build(jobs, ood, sessions, start, end, args.output, period)
+    eff_start = pd.Timestamp(args.efficiency_start) if args.efficiency_start else None
+    summary = report.build(jobs, ood, sessions, start, end, args.output, period, eff_start)
     print(f"Wrote figures, tables and {summary}")
 
 
@@ -129,6 +130,9 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--start", required=True, help="period start, e.g. 2026-11-01")
     p.add_argument("--end", required=True, help="period end (exclusive), e.g. 2026-12-01")
     p.add_argument("--label", help="period name for titles, e.g. 'November 2026'")
+    p.add_argument("--efficiency-start",
+                   help="first day for CPU/memory efficiency figures, when step usage starts later than "
+                        "--start (e.g. 2026-04-01)")
     p.add_argument("-o", "--output", type=Path, required=True, help="folder for figures and tables (keep it in data/)")
     p.set_defaults(func=_report)
 

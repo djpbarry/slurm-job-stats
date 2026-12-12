@@ -74,25 +74,47 @@ def fold_kinds(kind: pd.Series) -> pd.Series:
 
 # --- whole cluster -----------------------------------------------------------
 
-def daily_usage(usage: dict[str, pd.DataFrame], capacity: dict[str, int], path: Path, period: str) -> Path:
-    """Two stacked-area panels: CPU and GPU use per day as % of capacity, by job kind."""
-    fig, axes = _figure(7.5, 5.2, nrows=2, sharex=True)
+def daily_usage(usage: dict[str, pd.DataFrame], capacity: dict[str, int], path: Path, period: str,
+                bin_days: int = 1, shaded: list[dict] = (), end: pd.Timestamp | None = None) -> Path:
+    """Two stacked-area panels: CPU and GPU use as % of capacity, by job kind.
+
+    `usage` holds mean core-/GPU-hours per day for bins of `bin_days` days (index
+    = bin start); `end` is the window end, where the last (maybe short) bin stops. `shaded`: dicts with start, end (exclusive) and label, drawn as
+    grey bands with the label on the top panel.
+    """
+    fig, axes = _figure(7.5 if bin_days == 1 else 9, 5.2, nrows=2, sharex=True)
+    unit = "day" if bin_days == 1 else ("week" if bin_days == 7 else f"{bin_days} days")
     for ax, metric, cap, label in ((axes[0], "core_hours", capacity["cpus"], "CPUs"),
                                    (axes[1], "gpu_hours", capacity["gpus"], "GPUs")):
         wide = usage[metric].T.groupby(lambda k: k if k in KIND_ORDER else "other").sum().T
         wide = wide.reindex(columns=[k for k in KIND_ORDER if k in wide]) / (cap * 24)
-        ax.stackplot(wide.index, wide.T.to_numpy(), colors=[KIND_COLOUR[k] for k in wide.columns],
+        # Plot each bin as a flat step from its start to the next bin's start.
+        last = wide.index[-1] + pd.Timedelta(days=bin_days)
+        x = wide.index.append(pd.DatetimeIndex([min(last, end) if end is not None else last]))
+        values = wide.T.to_numpy()
+        ax.stackplot(x, np.column_stack([values, values[:, -1]]), step="post", colors=[KIND_COLOUR[k] for k in wide.columns],
                      labels=[KIND_LABEL[k] for k in wide.columns], linewidth=0.4, edgecolor="white")
+        for s in shaded:
+            ax.axvspan(pd.Timestamp(s["start"]), pd.Timestamp(s["end"]), color=GRID, alpha=0.9, zorder=0, linewidth=0)
         ax.axhline(1, color=INK_2, linewidth=1, linestyle=(0, (4, 3)))
-        ax.annotate("capacity", (wide.index[0], 1), xytext=(4, 2), textcoords="offset points",
+        ax.annotate("capacity", (x[0], 1), xytext=(4, 2), textcoords="offset points",
                     color=INK_2, fontsize=7, va="bottom", ha="left")
         ax.yaxis.set_major_formatter(PercentFormatter(1, decimals=0))
         ax.set_ylim(0, max(1.05, wide.sum(axis=1).max() * 1.05))
-        ax.set_ylabel(f"{label} in use (daily mean)")
-        ax.margins(x=0)
+        ax.set_ylabel(f"{label} in use (mean per {unit})")
+        ax.set_xlim(x[0], x[-1])
+    for s in shaded:
+        mid = pd.Timestamp(s["start"]) + (pd.Timestamp(s["end"]) - pd.Timestamp(s["start"])) / 2
+        axes[0].annotate(s["label"], (mid, 1), xytext=(0, -3), textcoords="offset points", rotation=90,
+                         color=INK_2, fontsize=6.5, va="top", ha="center")
     axes[0].set_title(f"Cluster use by job kind, {period}")
-    _subtitle(axes[0], "Share of capacity in use each day; jobs split across days by run time")
-    axes[1].xaxis.set_major_formatter(mdates.DateFormatter("%d %b"))
+    _subtitle(axes[0], f"Share of capacity in use, mean per {unit}; jobs split across days by run time"
+                       + ("; grey bands: low-use periods" if shaded else ""))
+    if bin_days == 1:
+        axes[1].xaxis.set_major_formatter(mdates.DateFormatter("%d %b"))
+    else:
+        axes[1].xaxis.set_major_locator(mdates.MonthLocator())
+        axes[1].xaxis.set_major_formatter(mdates.DateFormatter("%b %Y"))
     axes[0].legend(loc="upper left", bbox_to_anchor=(1.01, 1), handlelength=1)
     _note(fig, f"Capacity: {capacity['cpus']:,} CPUs (hardware threads), {capacity['gpus']} GPUs, "
                "from sinfo on 2026-12-10.")

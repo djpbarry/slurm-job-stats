@@ -22,9 +22,13 @@ pixi run test -k nodelist                       # tests matching a name
 pixi run parse-sacct all_2026-11_v2 -o data/all_2026-11.parquet   # dump folder -> pseudonymised Parquet
 pixi run parse-ppms ppms -s all_2026-11_v2 -o data/ppms_2026-10_11.parquet
                                                 # PPMS exports -> pseudonymised sessions + private match report
-pixi run python -m slurm_job_stats report --jobs data/all_2026-11.parquet --ondemand data/ood_2026-11.parquet \
-    --ppms data/ppms_2026-10_11.parquet --start 2026-11-01 --end 2026-12-01 --label "November 2026" -o data/report_2026-11
-                                                # figures (PNG), CSV tables and summary.md; about 30 s
+pixi run python -m slurm_job_stats report --jobs data/all_2026-03_11.parquet --ondemand data/ood_2026-03_11.parquet \
+    --ppms data/ppms_2026-01_11.parquet --start 2026-03-01 --end 2026-12-01 --efficiency-start 2026-04-01 \
+    --label "March to November 2026" -o data/report_2026-03_11
+                                                # figures (PNG), CSV tables and summary.md
+bash scripts/collect_sacct.sh -s 2026-03-01 -e 2026-12-01 -n all -X -d 7 -o DIR   # on the HPC: all jobs, weekly chunks
+bash scripts/ondemand_ids.sh DIR > ood_ids.txt                                      # OnDemand job IDs from that
+bash scripts/collect_sacct.sh -j ood_ids.txt -o OOD_DIR                             # on the HPC: their steps, by ID
 ```
 
 Run Python as `pixi run python -m …` from the repo root: the package is a plain top-level folder with no `pyproject.toml`, and `python -m` puts the repo root on the import path. For scratch scripts: `pixi run --no-install python -I <scratchpad script>`.
@@ -44,11 +48,16 @@ Run Python as `pixi run python -m …` from the repo root: the package is a plai
 
 ## Current state
 
-- **Done:** collection script, SLURM parser and pseudonymisation, PPMS parser and user matching, the November analysis and figures (`data/report_2026-11/`), with tests.
-- **Next:** review the November report with Dave, then extend the period (see `docs/plan.md`). Paused here on 2026-12-10.
+- **Done:** collection script, SLURM parser and pseudonymisation, PPMS parser and user matching, the November pilot report, and (2026-12-12) the March–November 2026 collection, parsing and report (`data/report_2026-03_11/`), with tests. This machine's data was rebuilt from scratch on 2026-12-12 with a new `data/salt.key`, so pseudonyms don't match the old November outputs.
+- **Decisions (2026-12-12):**
+  - Allocation figures cover March–November 2026 (job records start in late February). CPU/memory efficiency figures cover April–November (`--efficiency-start 2026-04-01`; no step usage before about 18 March).
+  - PPMS: actual use (`Length used`) only. Sessions with no recorded use are left out, which drops every session on the 18 systems that never record use.
+  - Time series in weekly means for periods over about two months; a per-month table (`monthly.csv`, and in `summary.md`).
+  - Low-use periods in `config/cluster.toml` (`[[low_use]]`) are shaded on the time series: 18–25 March (maintenance) and 15–16 November (cause unconfirmed).
+  - Deferred: whether "% of capacity" should separate the standing reservations from general-access capacity.
+- **Next:** review the March–November report with Dave. Dave is meeting the chief data officer the week of 2026-12-14 to discuss the questions for the HPC team (records before late February, step accounting before 18 March, the two low-use periods, runaway jobs, standing reservations).
 - **Open questions, waiting on Dave:**
-  - His review of `data/report_2026-11/` (what to drop, add or reframe).
-  - What caused the drop on 15–16 November (maintenance?). If it was maintenance, shade it on the time-series figures.
+  - His review of the March–November report (what to drop, add or reframe).
   - Small-number suppression (show "<5" for groups of fewer than 5 users, per `docs/plan.md`) isn't implemented. Add a `--public` report option before sharing beyond the team?
   - Add a `report = "python -m slurm_job_stats report"` pixi task (needs his OK, since it edits `pixi.toml`).
   - Tell the HPC team about the 1,035 runaway jobs in slurmdbd. Cleaning them up needs admin rights, so it's their call.

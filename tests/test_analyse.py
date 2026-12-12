@@ -153,3 +153,23 @@ def test_report_builds_and_outputs_no_ids(tmp_path):
     assert summary.exists() and len(list(out.glob("*.png"))) >= 12
     text = "".join(p.read_text(encoding="utf-8") for p in out.glob("*") if p.suffix in (".md", ".csv"))
     assert not any(i in text for i in [*ids, "ppms0eeeeeeeeeee", "ppms1fffffffffff"])
+
+    # A long window: weekly bins, a monthly table, and efficiency from a later start.
+    long_out = tmp_path / "long"
+    summary = report.build(jobs, ood, sessions, pd.Timestamp("2026-09-01"), END, long_out, "long period",
+                           efficiency_start=pd.Timestamp("2026-10-01"))
+    text = summary.read_text(encoding="utf-8")
+    assert "### By month" in text and "sessions started from 01 October 2026" in text
+    monthly = pd.read_csv(long_out / "monthly.csv", index_col="month")
+    assert list(monthly.index) == ["2026-09", "2026-10", "2026-11"]
+    assert monthly.loc["2026-11", "jobs started"] == 2 and monthly.loc["2026-09", "jobs started"] == 0
+    assert monthly.loc["2026-11", "core-hours"] == pytest.approx(4 * 12 + 2 * 1)  # job 1: 4 CPUs x 12 h; job 2: 2 CPUs x 1 h
+
+
+def test_binned_usage_averages_per_day():
+    days = pd.date_range("2026-11-01", periods=10, freq="D")
+    usage = {"core_hours": pd.DataFrame({"batch": range(10)}, index=days, dtype=float),
+             "gpu_hours": pd.DataFrame({"batch": [0.0] * 10}, index=days)}
+    weekly = an.binned_usage(usage, days[0], 7)["core_hours"]["batch"]
+    assert list(weekly.index) == [days[0], days[7]]
+    assert weekly.tolist() == [3.0, 8.0]  # mean of 0..6, mean of 7..9

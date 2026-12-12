@@ -11,3 +11,14 @@ gpus = 292
 [max_mem_per_cpu_mb]
 ncpu = 28000
 ga100 = 32085
+
+# Periods of unusually low use, shaded on time-series figures. End is exclusive.
+[[low_use]]
+start = "2026-03-18"
+end = "2026-03-25"
+label = "maintenance week"   # all of March's planned downtime (sreport), 76% idle
+
+[[low_use]]
+start = "2026-11-15"
+end = "2026-11-17"
+label = "sharp dip, cause unconfirmed"

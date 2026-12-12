@@ -70,6 +70,48 @@ def daily_usage(jobs: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp, by: 
             for m in ("core_hours", "gpu_hours")}
 
 
+def binned_usage(usage: dict[str, pd.DataFrame], start: pd.Timestamp, days: int) -> dict[str, pd.DataFrame]:
+    """Daily usage (from `daily_usage`) as the mean per day over bins of `days` days from `start`.
+
+    Still in core-hours/GPU-hours per day, so dividing by capacity x 24 gives
+    the share in use. A short last bin is averaged over the days it has.
+    """
+    if days == 1:
+        return usage
+    return {m: u.resample(f"{days}D", origin=start).mean() for m, u in usage.items()}
+
+
+def monthly_summary(jobs: pd.DataFrame, usage: dict[str, pd.DataFrame],
+                    start: pd.Timestamp, end: pd.Timestamp, capacity: dict[str, int]) -> pd.DataFrame:
+    """One row per calendar month in [start, end): jobs, users, accounts, use of capacity, OnDemand share.
+
+    `usage` is `daily_usage(jobs, start, end, by)`, reused so the jobs aren't split by day again.
+    """
+    started = in_window(jobs, start, end)
+    month = started["start"].dt.to_period("M")
+    ns = never_started(jobs, start, end)
+    core = usage["core_hours"].groupby(usage["core_hours"].index.to_period("M"))
+    gpu = usage["gpu_hours"].groupby(usage["gpu_hours"].index.to_period("M"))
+    hours = core.size() * 24  # days of the month inside the window x 24
+    t = pd.DataFrame({
+        "jobs started": started.groupby(month).size(),
+        "users": started.groupby(month)["user"].nunique(),
+        "accounts": started.groupby(month)["account"].nunique(),
+        "never started": ns.groupby(ns["submit"].dt.to_period("M")).size(),
+        "core-hours": core.sum().sum(axis=1),
+        "GPU-hours": gpu.sum().sum(axis=1),
+    })
+    t["CPU use"] = t["core-hours"] / (capacity["cpus"] * hours)
+    t["GPU use"] = t["GPU-hours"] / (capacity["gpus"] * hours)
+    od = started["job_kind"] == "ondemand"
+    t["OnDemand sessions"] = started[od].groupby(month[od]).size()
+    if "ondemand" in usage["core_hours"]:
+        t["OnDemand share of core-hours"] = core.sum()["ondemand"] / t["core-hours"]
+    t.index = t.index.astype(str)
+    t.index.name = "month"
+    return t.fillna(0)
+
+
 def in_window(jobs: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
     """Jobs that started inside [start, end)."""
     return jobs[(jobs["start"] >= start) & (jobs["start"] < end)]
@@ -181,18 +223,27 @@ def cpu_hours_breakdown(jobs: pd.DataFrame, start: pd.Timestamp, end: pd.Timesta
     return days.groupby(by)[cols].sum()
 
 
-def app_summary(ood: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
-    """Per OnDemand app: sessions, users, accounts, hours, GPU-hours, median efficiencies."""
+def app_summary(ood: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp,
+                efficiency_start: pd.Timestamp | None = None) -> pd.DataFrame:
+    """Per OnDemand app: sessions, users, accounts, hours, GPU-hours, median efficiencies.
+
+    Median efficiencies use only sessions started from `efficiency_start` (when
+    step usage is recorded); everything else uses the whole window.
+    """
     e = add_efficiency(in_window(ood, start, end))
     days = split_by_day(ood, start, end, ["ondemand_app"])
     t = e.groupby("ondemand_app").agg(
         sessions=("job_id", "size"), users=("user", "nunique"), accounts=("account", "nunique"),
         median_hours=("elapsed_s", lambda s: s.median() / 3600),
-        median_cpu_eff=("cpu_eff_alloc", "median"), median_mem_eff=("mem_eff_alloc", "median"),
         timeouts=("state", lambda s: (s == "TIMEOUT").sum()))
+    eff = e[e["start"] >= max(start, efficiency_start or start)]
+    t["median_cpu_eff"] = eff.groupby("ondemand_app")["cpu_eff_alloc"].median()
+    t["median_mem_eff"] = eff.groupby("ondemand_app")["mem_eff_alloc"].median()
     t["never_started"] = never_started(ood, start, end).groupby("ondemand_app").size()
     t["core_hours"] = days.groupby("ondemand_app")["core_hours"].sum()
     t["gpu_hours"] = days.groupby("ondemand_app")["gpu_hours"].sum()
+    t = t[["sessions", "users", "accounts", "median_hours", "median_cpu_eff", "median_mem_eff",
+           "timeouts", "never_started", "core_hours", "gpu_hours"]]
     return t.fillna({"never_started": 0}).sort_values("sessions", ascending=False)
 
 

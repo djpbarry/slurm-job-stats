@@ -1,14 +1,14 @@
 # Plan: SLURM job statistics
 
-Status (2026-12-10): the November 2026 pilot runs end to end, from collection through parsing and PPMS matching to the report. Next comes review, then extending the period. Site facts behind these choices (query costs, formats, volumes) are in `CLAUDE.md`, under "SLURM at this site".
+Status (2026-12-12): the November pilot ran end to end, and the period has been extended to **March–November 2026**. Twelve months aren't available: the accounting database only holds job records from late February 2026, and step usage from about 18 March. Next comes review with Dave. Site facts behind these choices (query costs, formats, volumes) are in `CLAUDE.md`, under "SLURM at this site".
 
 ## Scope
 
-- **Pilot: November 2026.** Build the whole pipeline on one month, then extend to one or two years if the results look promising.
+- **Pilot: November 2026**, then extended to **March–November 2026** (all the job records there are). Allocation figures cover March–November; CPU/memory efficiency figures cover April–November.
 - **Two collections per period:**
   - all jobs at job level (`-n all -X -d 7`), for the whole-cluster picture
-  - OnDemand jobs with steps (the default), for requested vs used detail
-- **Before going back past December 2026:** ask the HPC team about retired OnDemand apps, which `config/ondemand_apps.txt` won't list, and warn them about the `slurmdbd` load (cost grows with how far back a query starts; at most 31 days per query).
+  - OnDemand jobs with steps, fetched by job ID: `ondemand_ids.sh` lists every OnDemand job in the all-jobs collection (including apps since removed), and `collect_sacct.sh -j` fetches them in batches of 50. Much cheaper on `slurmdbd` than a second time-window scan.
+- **PPMS:** January–November 2026, one export per month; only sessions with recorded use count.
 - **PPMS is included from the pilot onwards** (see "Stage 3: PPMS" below).
 
 ## Decisions
@@ -123,4 +123,5 @@ Capacity: 37,568 CPUs and 292 GPUs (152 A100, 64 H100, 76 L40). This is a snapsh
 3. ~~SLURM parser, pseudonymisation and tests~~, done.
 4. ~~PPMS parser, the Group-to-Account join and its match rate~~, done: 67 of 102 labs and 85 users matched (see `CLAUDE.md`).
 5. ~~Analysis and plots for November, SLURM and PPMS~~, done: `python -m slurm_job_stats report` writes 13 figures, CSV tables and `summary.md` to `data/report_2026-11/`.
-6. Review with Dave, then extend the period. Collect a full year of SLURM data, or at least the PPMS months: user matching only sees usernames that ran jobs in the SLURM period collected (agreed 2026-12-10).
+6. ~~Extend the period~~, done for March–November 2026 (2026-12-12): collected by week and by OnDemand job ID, parsed, and reported in `data/report_2026-03_11/` with weekly time series, a monthly table and shaded low-use periods.
+7. Review the March–November report with Dave. Open: whether "% of capacity" should separate the standing reservations (all H100/L40 GPUs since late March, 24 CPU nodes since June) from general-access capacity; small-number suppression for sharing beyond the team.

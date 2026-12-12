@@ -104,7 +104,10 @@ def clean(raw: pd.DataFrame, analysis_systems: frozenset[str] | None = None) -> 
                     + pd.to_timedelta(hm[0] * 60 + hm[1], unit="min"))
     out["booked_min"] = pd.to_numeric(raw["booked_min"], errors="coerce")
     out["used_min"] = pd.to_numeric(raw["used_min"], errors="coerce")
-    out["minutes"] = out["used_min"].fillna(out["booked_min"])
+    # Actual use only (decided 2026-12-12): booked time isn't a measure of use,
+    # and 18 systems never record use at all. Sessions with no use are kept here
+    # but left out of the analysis (see report.build).
+    out["minutes"] = out["used_min"]
     out["end"] = out["start"] + pd.to_timedelta(out["minutes"], unit="min")
     out["system"] = raw["system"]
     out["system_kind"] = raw["system"].map(lambda s: "analysis" if s in analysis_systems else "acquisition")

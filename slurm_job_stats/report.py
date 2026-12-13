@@ -159,7 +159,7 @@ def build(jobs: pd.DataFrame, ood: pd.DataFrame, sessions: pd.DataFrame | None,
            f"{added_mem:.0%} were added to cover memory requests.",
            f"- GPU-hours held by sessions using under 1% of their CPUs{'' if eff_start == start else f' ({eff_period})'}: "
            f"{bands.get('<1%', 0):,.0f} of {bands.sum():,.0f} ({bands.get('<1%', 0) / bands.sum():.0%}).",
-           "", _md_table(apps), ""]
+           "", _md_table(apps.round({"median_hours": 1, "core_hours": 0, "gpu_hours": 0})), ""]
 
     # PPMS
     if sessions is not None:
@@ -176,6 +176,26 @@ def build(jobs: pd.DataFrame, ood: pd.DataFrame, sessions: pd.DataFrame | None,
         act.to_csv(outdir / "ppms_activity_around_sessions.csv", index=False)
         if not act.empty:
             plots.activity_around_sessions(act, outdir / "13_ppms_activity_around_sessions.png", period)
+        flow_notes = []
+        if "system" in sessions:
+            n_matched = sessions[in_period & (sessions["minutes"] > 0) & sessions["user"].notna()
+                                 & (sessions["system_kind"] == "acquisition")]["user"].nunique()
+            core_flows = None
+            for metric, number, label in (("core_hours", "14", "core-hours"), ("gpu_hours", "15", "GPU-hours")):
+                flows = an.microscope_to_hpc(sessions, jobs, start, end, metric)
+                core_flows = flows if core_flows is None else core_flows
+                flows.to_csv(outdir / f"ppms_to_hpc_{metric}.csv", index=False)
+                plots.sankey(
+                    flows, outdir / f"{number}_ppms_to_hpc_{label.replace('-', '_')}.png",
+                    f"Microscope use and HPC use, by {label}, {period}",
+                    "Each user's microscope hours, split by how that user's HPC use divides across job types",
+                    f"{n_matched} matched users. Shows who uses what, not that one led to the other. "
+                    "Where a microscope type has fewer than 5 matched users, its HPC use is not shown. "
+                    "Sessions with no recorded use are left out.")
+            by_cat = core_flows.groupby("category")["hours"].sum()
+            flow_notes = [f"- Microscope-to-HPC figures (14, 15): {n_matched} matched microscope users. "
+                          f"{by_cat.get('No matched HPC account', 0) / by_cat.sum():.0%} of acquisition hours belong to "
+                          "sessions with no matched HPC account, so the right-hand side describes only the matched users."]
         ws = an.workstation_vs_desktop(sessions, ood, start, end)
         ps = sessions[(sessions["start"] >= start) & (sessions["start"] < end)]
         corr = labs[(labs["acquisition_hours"] > 0) & (labs["core_hours"] > 0)][["acquisition_hours", "core_hours"]]
@@ -190,6 +210,7 @@ def build(jobs: pd.DataFrame, ood: pd.DataFrame, sessions: pd.DataFrame | None,
                f"also used the HPC. Rank correlation of acquisition hours with core-hours across labs using both: {rho:.2f}.",
                "- Matched microscope users, analysis workstations vs OnDemand desktops: "
                + ", ".join(f"{k} {v}" for k, v in ws.items()) + ".",
+               *flow_notes,
                "- Only users who ran SLURM jobs in this period can be matched, so user-level results describe HPC users.", ""]
 
     summary = outdir / "summary.md"

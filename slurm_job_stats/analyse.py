@@ -20,6 +20,7 @@ import numpy as np
 import pandas as pd
 
 CLUSTER_CONFIG = Path(__file__).resolve().parent.parent / "config" / "cluster.toml"
+MICROSCOPE_TYPES_CONFIG = Path(__file__).resolve().parent.parent / "config" / "microscope_types.toml"
 HOUR = pd.Timedelta(hours=1)
 DAY = pd.Timedelta(days=1)
 
@@ -71,14 +72,23 @@ def daily_usage(jobs: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp, by: 
 
 
 def binned_usage(usage: dict[str, pd.DataFrame], start: pd.Timestamp, days: int) -> dict[str, pd.DataFrame]:
-    """Daily usage (from `daily_usage`) as the mean per day over bins of `days` days from `start`.
+    """Daily usage (from `daily_usage`) as the mean per day over bins of `days` days.
 
     Still in core-hours/GPU-hours per day, so dividing by capacity x 24 gives
-    the share in use. A short last bin is averaged over the days it has.
+    the share in use. Weekly bins (days=7) run Monday to Sunday; for other
+    lengths bins start at `start`. Only whole bins are kept (a partial week at
+    either end would be an average over one or two days), unless that would
+    leave nothing.
     """
     if days == 1:
         return usage
-    return {m: u.resample(f"{days}D", origin=start).mean() for m, u in usage.items()}
+    origin = start - pd.Timedelta(days=start.weekday()) if days == 7 else start
+    out = {}
+    for m, u in usage.items():
+        r = u.resample(f"{days}D", origin=origin)
+        binned, whole = r.mean(), r.size() == days
+        out[m] = binned[whole] if whole.any() else binned
+    return out
 
 
 def monthly_summary(jobs: pd.DataFrame, usage: dict[str, pd.DataFrame],
@@ -303,6 +313,79 @@ def activity_around_sessions(sessions: pd.DataFrame, jobs: pd.DataFrame,
                      "core_hours": v["core_hours"].mean(), "ondemand_hours": v["ondemand_hours"].mean(),
                      "any_job": (v["core_hours"] > 0).mean()})
     return pd.DataFrame(rows)
+
+
+@cache
+def load_microscope_types(path: Path = MICROSCOPE_TYPES_CONFIG) -> dict[str, str]:
+    """PPMS system name -> microscope type, from config/microscope_types.toml."""
+    with open(path, "rb") as f:
+        types = tomllib.load(f)["types"]
+    return {system: kind for kind, systems in types.items() for system in systems}
+
+
+HPC_CATEGORIES = ["OnDemand CPU", "OnDemand GPU", "CPU batch", "GPU batch", "Other HPC"]
+MIN_USERS = 5  # types with fewer matched users have their HPC use hidden (small-number rule)
+HPC_HIDDEN = "HPC use not shown (<5 matched users)"
+
+
+def hpc_category(jobs: pd.DataFrame) -> pd.Series:
+    """How a job was run: OnDemand, or batch (batch/array/Nextflow/Snakemake), by whether it had a GPU.
+
+    Everything else (srun/salloc sessions, --wrap jobs) is "Other HPC".
+    """
+    gpu = jobs["alloc_gpus"].fillna(0) > 0
+    kind = jobs["job_kind"]
+    batch = kind.isin(["batch", "array", "nextflow", "snakemake"])
+    cat = pd.Series("Other HPC", index=jobs.index)
+    cat[batch & ~gpu] = "CPU batch"
+    cat[batch & gpu] = "GPU batch"
+    cat[(kind == "ondemand") & ~gpu] = "OnDemand CPU"
+    cat[(kind == "ondemand") & gpu] = "OnDemand GPU"
+    return cat
+
+
+def microscope_to_hpc(sessions: pd.DataFrame, jobs: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp,
+                      metric: str = "core_hours", min_users: int = MIN_USERS) -> pd.DataFrame:
+    """Microscope hours by microscope type, apportioned over how each user then uses the HPC.
+
+    One row per (type, category) with `hours`. Each matched user's microscope
+    hours in a type are split over HPC categories in proportion to that user's
+    `metric` ("core_hours" or "gpu_hours") in the same window. A user with none
+    goes to "No HPC use" / "No GPU use"; sessions with no matched HPC user go to
+    "No matched HPC account". This shows who uses what, not that one led to the other.
+
+    Only acquisition sessions with recorded use count. For a type with 1 to
+    `min_users - 1` matched users the hours stay (the microscope side is not
+    about HPC use), but where they go on the HPC side is reported as
+    "HPC use not shown (<5 matched users)": with so few people, one person can
+    supply most of the hours, and the flows would be their own pattern.
+    Merging such types would not help. "Other" is the systems not in
+    config/microscope_types.toml.
+    """
+    s = sessions[(sessions["start"] >= start) & (sessions["start"] < end)
+                 & (sessions["system_kind"] == "acquisition") & (sessions["minutes"] > 0)].copy()
+    s["type"] = s["system"].map(load_microscope_types()).fillna("Other")
+    s["hours"] = s["minutes"] / 60
+    n_users = s.groupby("type")["user"].nunique()
+    small = set(n_users[(n_users > 0) & (n_users < min_users)].index)
+
+    matched = s[s["user"].notna()]
+    j = jobs[jobs["user"].isin(set(matched["user"]))]
+    days = split_by_day(j.assign(_category=hpc_category(j)), start, end, ["user", "_category"])
+    mix = days.groupby(["user", "_category"])[metric].sum()
+    mix = mix[mix > 0]
+    share = (mix / mix.groupby(level="user").transform("sum")).rename("share").reset_index()
+
+    micro = matched.groupby(["user", "type"])["hours"].sum().reset_index()
+    flows = micro.merge(share, on="user", how="left")
+    flows["category"] = flows["_category"].fillna("No HPC use" if metric == "core_hours" else "No GPU use")
+    flows["hours"] = flows["hours"] * flows["share"].fillna(1.0)
+    flows.loc[flows["type"].isin(small), "category"] = HPC_HIDDEN
+    out = flows.groupby(["type", "category"], as_index=False)["hours"].sum()
+
+    unmatched = s[s["user"].isna()].groupby("type", as_index=False)["hours"].sum()
+    unmatched["category"] = "No matched HPC account"
+    return pd.concat([out, unmatched[["type", "category", "hours"]]], ignore_index=True)
 
 
 def workstation_vs_desktop(sessions: pd.DataFrame, ood: pd.DataFrame,

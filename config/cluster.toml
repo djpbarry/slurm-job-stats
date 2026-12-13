@@ -21,4 +21,4 @@ label = "maintenance week"   # all of March's planned downtime (sreport), 76% id
 [[low_use]]
 start = "2026-11-15"
 end = "2026-11-17"
-label = "sharp dip, cause unconfirmed"
+label = "unexplained dip"          # cause unconfirmed; keep short, it is printed on the figure

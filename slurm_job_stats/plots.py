@@ -109,6 +109,7 @@ def daily_usage(usage: dict[str, pd.DataFrame], capacity: dict[str, int], path: 
                          color=INK_2, fontsize=6.5, va="top", ha="center")
     axes[0].set_title(f"Cluster use by job kind, {period}")
     _subtitle(axes[0], f"Share of capacity in use, mean per {unit}; jobs split across days by run time"
+                       + ("; whole weeks only (Monday to Sunday)" if bin_days == 7 else "")
                        + ("; grey bands: low-use periods" if shaded else ""))
     if bin_days == 1:
         axes[1].xaxis.set_major_formatter(mdates.DateFormatter("%d %b"))
@@ -333,6 +334,84 @@ def lab_scatter(labs: pd.DataFrame, path: Path, period: str) -> Path:
     no_hpc = int(((labs["acquisition_hours"] > 0) & (labs["core_hours"] == 0)).sum())
     ax.set_title(f"Microscope use vs HPC use per lab, {period}")
     _subtitle(ax, f"{len(both)} labs used both; {no_hpc} more used microscopes but not the HPC")
+    return _save(fig, path)
+
+
+HPC_HIDDEN = "HPC use not shown (<5 matched users)"   # same text as analyse.HPC_HIDDEN (tested)
+HPC_NODE_ORDER = ["OnDemand CPU", "OnDemand GPU", "CPU batch", "GPU batch", "Other HPC",
+                  "No HPC use", "No GPU use", HPC_HIDDEN, "No matched HPC account"]
+# Same hue as the job kind in the other figures; GPU variants are a lighter tint.
+HPC_NODE_COLOUR = {"OnDemand CPU": KIND_COLOUR["ondemand"], "OnDemand GPU": "#7cc486",
+                   "CPU batch": KIND_COLOUR["batch"], "GPU batch": "#7fdcc9",
+                   "Other HPC": KIND_COLOUR["other"], "No HPC use": "#d9d9d9",
+                   "No GPU use": "#d9d9d9", HPC_HIDDEN: "#ededed",
+                   "No matched HPC account": NEUTRAL}
+
+
+def sankey(flows: pd.DataFrame, path: Path, title: str, subtitle: str, note: str) -> Path:
+    """Two columns of nodes (microscope type, HPC category) joined by ribbons.
+
+    `flows` has `type`, `category` and `hours`. Ribbons take the colour of their
+    HPC category. Left nodes are ordered by hours, with "Other" last; a node
+    whose HPC use is hidden (fewer than 5 matched users) says so in its label.
+    """
+    fig, ax = _figure(9, 6)
+    left_total = flows.groupby("type")["hours"].sum().sort_values(ascending=False)
+    hidden = set(flows.loc[flows["category"] == HPC_HIDDEN, "type"])
+    left = [t for t in left_total.index if t != "Other"] + (["Other"] if "Other" in left_total.index else [])
+    right_total = flows.groupby("category")["hours"].sum()
+    right = [c for c in HPC_NODE_ORDER if c in right_total.index]
+    gap = 0.015 * left_total.sum()
+
+    def stack(names, totals):
+        pos, y = {}, 0.0
+        for n in names:
+            pos[n] = y
+            y += totals[n] + gap
+        return pos, y - gap
+
+    lpos, lh = stack(left, left_total)
+    rpos, rh = stack(right, right_total)
+    height = max(lh, rh)
+    lcur = {n: y + (height - lh) / 2 for n, y in lpos.items()}
+    rcur = {n: y + (height - rh) / 2 for n, y in rpos.items()}
+    lstart, rstart = dict(lcur), dict(rcur)
+
+    w = 0.025  # node width, in x units (the plot runs from 0 to 1)
+    t = np.linspace(0, 1, 60)
+    smooth = 3 * t**2 - 2 * t**3
+    x = w + (1 - 2 * w) * t
+    for lt in left:
+        for cat in right:
+            v = flows.loc[(flows["type"] == lt) & (flows["category"] == cat), "hours"].sum()
+            if v <= 0:
+                continue
+            a, b = lcur[lt], rcur[cat]
+            ax.fill_between(x, a + (b - a) * smooth, a + v + (b - a) * smooth,
+                            color=HPC_NODE_COLOUR[cat], alpha=0.6, linewidth=0)
+            lcur[lt] += v
+            rcur[cat] += v
+    total = left_total.sum()
+    for n in left:
+        ax.add_patch(plt.Rectangle((0, lstart[n]), w, left_total[n], color=INK_2, linewidth=0))
+        suffix = "  (HPC use not shown)" if n in hidden else ""
+        ax.text(-0.012, lstart[n] + left_total[n] / 2,
+                f"{n}  ·  {left_total[n]:,.0f} h  ({left_total[n] / total:.0%}){suffix}",
+                ha="right", va="center", fontsize=7.5)
+    for n in right:
+        ax.add_patch(plt.Rectangle((1 - w, rstart[n]), w, right_total[n], color=HPC_NODE_COLOUR[n], linewidth=0))
+        ax.text(1.012, rstart[n] + right_total[n] / 2, f"{n}  ·  {right_total[n] / total:.0%}",
+                ha="left", va="center", fontsize=7.5)
+    ax.set_xlim(-0.36, 1.28)
+    ax.set_ylim(height, 0)
+    ax.set_xticks([])
+    ax.set_yticks([])
+    ax.grid(False)
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+    ax.set_title(title)
+    _subtitle(ax, subtitle)
+    _note(fig, note)
     return _save(fig, path)
 
 

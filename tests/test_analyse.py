@@ -166,10 +166,69 @@ def test_report_builds_and_outputs_no_ids(tmp_path):
     assert monthly.loc["2026-11", "core-hours"] == pytest.approx(4 * 12 + 2 * 1)  # job 1: 4 CPUs x 12 h; job 2: 2 CPUs x 1 h
 
 
-def test_binned_usage_averages_per_day():
-    days = pd.date_range("2026-11-01", periods=10, freq="D")
+def microscope_sessions(*rows):
+    """(user, system, hours) -> acquisition sessions on 2026-11-02, user None = unmatched."""
+    return pd.DataFrame([dict(start=T("2026-11-02 09:00"), minutes=h * 60, system_kind="acquisition",
+                              user=u, system=s) for u, s, h in rows])
+
+
+def test_microscope_to_hpc_apportions_by_each_users_mix_and_merges_small_types():
+    spin = "Nikon CSU-W1 SoRa Spinning Disk"      # Spinning disc
+    sted = "Abberior STED"                         # Super-resolution
+    users = [f"u{i}" for i in range(6)]
+    sessions = microscope_sessions(*[(u, spin, 10) for u in users], ("u0", sted, 4), ("u1", sted, 4),
+                                   (None, spin, 5), ("nojobs", spin, 10))
+    jobs = frame(*[job(f"c{u}", "2026-11-01 00:00", "2026-11-01 10:00", cpus=2, user=u) for u in users],
+                 # u0 also runs an OnDemand GPU session: 4 CPUs x 10 h = 40 core-hours vs 20 for batch
+                 job("g", "2026-11-01 00:00", "2026-11-01 10:00", cpus=4, gpus=1, user="u0", job_kind="ondemand"))
+    flows = an.microscope_to_hpc(sessions, jobs, START, END).set_index(["type", "category"])["hours"]
+
+    assert flows[("Spinning disc", "CPU batch")] == pytest.approx(5 * 10 + 10 * 20 / 60)  # u1-u5, and u0's third
+    assert flows[("Spinning disc", "OnDemand GPU")] == pytest.approx(10 * 40 / 60)
+    assert flows[("Spinning disc", "No matched HPC account")] == 5
+    assert flows[("Spinning disc", "No HPC use")] == 10                   # "nojobs": matched but no jobs
+    # STED has only 2 matched users (< 5): it keeps its own node and hours, but its HPC use is not shown
+    assert flows[("Super-resolution", an.HPC_HIDDEN)] == pytest.approx(8)
+    assert ("Super-resolution", "CPU batch") not in flows.index
+    assert ("Super-resolution", "OnDemand GPU") not in flows.index
+    assert flows.sum() == pytest.approx(60 + 8 + 5 + 10)                  # no hours lost or invented
+
+
+def test_microscope_to_hpc_gpu_metric_sends_cpu_only_users_to_no_gpu_use():
+    spin = "Nikon CSU-W1 SoRa Spinning Disk"
+    users = [f"u{i}" for i in range(5)]
+    sessions = microscope_sessions(*[(u, spin, 10) for u in users])
+    jobs = frame(*[job(f"c{u}", "2026-11-01 00:00", "2026-11-01 10:00", user=u) for u in users],
+                 job("g", "2026-11-01 00:00", "2026-11-01 10:00", gpus=2, user="u0"))
+    flows = an.microscope_to_hpc(sessions, jobs, START, END, "gpu_hours").set_index(["type", "category"])["hours"]
+    assert flows[("Spinning disc", "GPU batch")] == 10 and flows[("Spinning disc", "No GPU use")] == 40
+
+
+def test_hpc_category():
+    jobs = frame(job("1", None, None, job_kind="ondemand", gpus=1), job("2", None, None, job_kind="ondemand"),
+                 job("3", None, None, job_kind="nextflow"), job("4", None, None, job_kind="array", gpus=1),
+                 job("5", None, None, job_kind="interactive", gpus=1), job("6", None, None, job_kind="wrap"))
+    assert an.hpc_category(jobs).tolist() == ["OnDemand GPU", "OnDemand CPU", "CPU batch", "GPU batch",
+                                              "Other HPC", "Other HPC"]
+
+
+def test_every_listed_microscope_system_has_one_type():
+    from slurm_job_stats import plots
+    assert plots.HPC_HIDDEN == an.HPC_HIDDEN
+    types = an.load_microscope_types()
+    assert types["CALMscope PN1"] == types["Nikon LTTL 1"] == "Long-term timelapse"
+    assert types["Confocal.NL NL5+"] == "Scanning confocal" and types["Leica Deep"] == "Light sheet / light field"
+    assert types["Optical Projection Tomography"] == types["HREM 5"] == "HREM and OPT"
+
+
+def test_binned_usage_is_monday_to_sunday_and_keeps_whole_weeks_only():
+    days = pd.date_range("2026-11-01", periods=10, freq="D")   # Sunday 1 Nov to Tuesday 10 Nov
     usage = {"core_hours": pd.DataFrame({"batch": range(10)}, index=days, dtype=float),
              "gpu_hours": pd.DataFrame({"batch": [0.0] * 10}, index=days)}
     weekly = an.binned_usage(usage, days[0], 7)["core_hours"]["batch"]
-    assert list(weekly.index) == [days[0], days[7]]
-    assert weekly.tolist() == [3.0, 8.0]  # mean of 0..6, mean of 7..9
+    # Only Mon 2 Nov to Sun 8 Nov is a whole week: days 1..7. The Sunday before and Mon-Tue after are left out.
+    assert list(weekly.index) == [T("2026-11-02")]
+    assert weekly.tolist() == [4.0]
+    # A window shorter than a week keeps what it has rather than nothing
+    short = an.binned_usage({k: v.iloc[:3] for k, v in usage.items()}, days[0], 7)["core_hours"]["batch"]
+    assert len(short) >= 1

@@ -1,0 +1,98 @@
+# Microscope type for each PPMS acquisition system, used to group microscope
+# sessions in the microscope-to-HPC figure. Names must match the PPMS "System"
+# column exactly. Systems not listed here are grouped as "Other".
+#
+# Checked by Dave on 2026-12-13, except "Observer.Z1" (marked "?"). Analysis
+# workstations (see ppms_systems.toml) don't belong here. Systems that never
+# record use in PPMS are listed too, but have no effect.
+
+[types]
+"Spinning disc" = [
+    "Nikon CSU-W1 SoRa Spinning Disk",
+    "Olympus CSU-W1 SoRa Spinning Disk",
+    "CALM Nikon CSU-W1 Spinning Disk",
+    "CALM Nikon CSU-W1 4SE",
+    "CSU-X1 (Tweezer)",
+]
+
+"Scanning confocal" = [                 # point and line scanning
+    "Leica SP8 FALCON",
+    "Zeiss Invert880 with Airyscan 2014",
+    "Zeiss Invert880 with Airyscan 2019",
+    "Zeiss Upright LSM980 Priya",
+    "CALM Leica SP8 Invert WLL 5SW",
+    "CALM Leica SP8 Invert 5th",
+    "Olympus FV4000-Upright",
+    "Olympus FV3000-Invert",
+    "Olympus FV3000 Pachnis",
+    "ZEISS Invert 880 Tapon",
+    "Leica Stelaris 5 Miguel-Aliaga",
+    "Leica Stelaris 8 Gould",
+    "Zeiss LSM880 Invert 4NE",
+    "Zeiss Invert 880 Reis e Sousa",
+    "CALM Nikon AX Invert",
+    "Confocal.NL NL5+",                 # line scanning
+]
+
+"Multiphoton" = [
+    "CALM Zeiss LSM 980 MP Upright",
+    "Zeiss Invert 880 NLO OPO",
+    "Olympus FV3000 MP-RS",
+    "ZEISS Invert 980 MP Sahai",
+    "Bergamo-2P",
+]
+
+"Super-resolution" = [
+    "VT-iSIM",
+    "CALM iSIM",
+    "2NW-CL2 Beale iSIM",
+    "Abberior STED",
+    "Bruker Vutara",
+]
+
+"Light sheet / light field" = [
+    "Lavision UM II",
+    "Viventis LS1",
+    "Luxendo MuVi-SPIM",
+    "Leica Deep",
+    "RUSH3D-hr LFM",                    # light field
+]
+
+"HREM and OPT" = [
+    "HREM 5",
+    "HREM 6",
+    "HREM 7",
+    "Optical Projection Tomography",
+]
+
+"Long-term timelapse" = [
+    "Nikon LTTL 1",
+    "Nikon LTTL 2",
+    "Nikon LTTL 3",
+    "IX85 LTTL 1 (Bo Peep)",
+    "IX85 LTTL 2 (Dorrit)",
+    "IX85 LTTL 3 (Miss Sunshine)",
+    "IX85 LTTL Cader",
+    "Phasefocus Livecyte",
+    "CALMscope PN1",
+    "CALMscope PN2",
+    "CALMscope 2SW-CL2",
+]
+
+"Widefield and slide scanning" = [
+    "Observer.Z1",                      # ? widefield inverted
+    "AxioImager Apotome3",
+    "AxioImager.M1",
+    "ZEISS Apotome",
+    "ZEISS SteREO Discovery.V20 - Tapon",
+    "Olympus VS220 Slide Scanner",
+    "Olympus VS120 Slide Scanner",
+]
+
+"Spatial biology" = [
+    "Phenocycler Fusion",
+    "Miltenyi MACSima",
+]
+
+# Left as "Other" on purpose (Dave, 2026-12-13): To-Fu, Microscoop, C-Trap, JPK AFM.
+# The three CALMscopes are long-term timelapse (Dave, 2026-12-13).

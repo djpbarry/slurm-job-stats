@@ -325,6 +325,7 @@ def load_microscope_types(path: Path = MICROSCOPE_TYPES_CONFIG) -> dict[str, str
 
 HPC_CATEGORIES = ["OnDemand CPU", "OnDemand GPU", "CPU batch", "GPU batch", "Other HPC"]
 MIN_USERS = 5  # types with fewer matched users have their HPC use hidden (small-number rule)
+HPC_CATEGORIES = ["OnDemand CPU", "OnDemand GPU", "CPU batch", "GPU batch", "Other HPC"]
 HPC_HIDDEN = "HPC use not shown (<5 matched users)"
 
 
@@ -345,10 +346,14 @@ def hpc_category(jobs: pd.DataFrame) -> pd.Series:
 
 
 def microscope_to_hpc(sessions: pd.DataFrame, jobs: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp,
-                      metric: str = "core_hours", min_users: int = MIN_USERS) -> pd.DataFrame:
+                      metric: str = "core_hours", min_users: int = MIN_USERS,
+                      unit: str = "hours") -> pd.DataFrame:
     """Microscope hours by microscope type, apportioned over how each user then uses the HPC.
 
-    One row per (type, category) with `hours`. Each matched user's microscope
+    One row per (type, category) with `hours` (or `users` when `unit="users"`:
+    each user counts 1 per microscope type, split over HPC categories by the
+    same shares, and unmatched people are distinct PPMS users from `ppms_user`;
+    a user of two types counts in both). Each matched user's microscope
     hours in a type are split over HPC categories in proportion to that user's
     `metric` ("core_hours" or "gpu_hours") in the same window. A user with none
     goes to "No HPC use" / "No GPU use"; sessions with no matched HPC user go to
@@ -376,16 +381,61 @@ def microscope_to_hpc(sessions: pd.DataFrame, jobs: pd.DataFrame, start: pd.Time
     mix = mix[mix > 0]
     share = (mix / mix.groupby(level="user").transform("sum")).rename("share").reset_index()
 
-    micro = matched.groupby(["user", "type"])["hours"].sum().reset_index()
+    if unit == "users":
+        micro = matched.groupby(["user", "type"]).size().rename("hours").reset_index()
+        micro["hours"] = 1.0
+    else:
+        micro = matched.groupby(["user", "type"])["hours"].sum().reset_index()
     flows = micro.merge(share, on="user", how="left")
     flows["category"] = flows["_category"].fillna("No HPC use" if metric == "core_hours" else "No GPU use")
     flows["hours"] = flows["hours"] * flows["share"].fillna(1.0)
     flows.loc[flows["type"].isin(small), "category"] = HPC_HIDDEN
     out = flows.groupby(["type", "category"], as_index=False)["hours"].sum()
 
-    unmatched = s[s["user"].isna()].groupby("type", as_index=False)["hours"].sum()
+    gone = s[s["user"].isna()]
+    if unit == "users":
+        unmatched = gone.groupby("type")["ppms_user"].nunique().rename("hours").reset_index()
+    else:
+        unmatched = gone.groupby("type", as_index=False)["hours"].sum()
     unmatched["category"] = "No matched HPC account"
-    return pd.concat([out, unmatched[["type", "category", "hours"]]], ignore_index=True)
+    res = pd.concat([out, unmatched[["type", "category", "hours"]]], ignore_index=True)
+    return res.rename(columns={"hours": unit})
+
+
+def microscope_hpc_reach(sessions: pd.DataFrame, jobs: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp,
+                         min_users: int = MIN_USERS) -> pd.DataFrame:
+    """Per microscope type, how many of its users used each HPC category (whole users, not split).
+
+    One row per type: `users` (distinct PPMS users with acquisition use in the
+    window), one column per HPC category with the number of matched users who
+    ran any job in it (a user can be in several), "No HPC use" (matched, no
+    jobs) and "No matched HPC account". Same small-number rule as the Sankeys:
+    for a type with 1 to `min_users - 1` matched users the matched-user columns
+    are NaN. Unmatched people are distinct PPMS users (`ppms_user`).
+    """
+    s = sessions[(sessions["start"] >= start) & (sessions["start"] < end)
+                 & (sessions["system_kind"] == "acquisition") & (sessions["minutes"] > 0)].copy()
+    s["type"] = s["system"].map(load_microscope_types()).fillna("Other")
+    matched = s[s["user"].notna()]
+    j = jobs[jobs["user"].isin(set(matched["user"]))]
+    days = split_by_day(j.assign(_category=hpc_category(j)), start, end, ["user", "_category"])
+    used = days[days["core_hours"] > 0][["user", "_category"]].drop_duplicates()
+    pairs = matched[["user", "type"]].drop_duplicates()
+    cats = [c for c in HPC_CATEGORIES]
+    out = pd.DataFrame(index=sorted(s["type"].unique()), columns=["users", *cats, "No HPC use", "No matched HPC account",
+                                                                 "matched"], dtype=float)
+    for t, g in s.groupby("type"):
+        users = set(g["user"].dropna())
+        out.loc[t, "users"] = len(users) + g.loc[g["user"].isna(), "ppms_user"].nunique()
+        out.loc[t, "matched"] = len(users)
+        u = used[used["user"].isin(users)]
+        for c in cats:
+            out.loc[t, c] = u.loc[u["_category"] == c, "user"].nunique()
+        out.loc[t, "No HPC use"] = len(users - set(u["user"]))
+        out.loc[t, "No matched HPC account"] = g.loc[g["user"].isna(), "ppms_user"].nunique()
+        if 0 < len(users) < min_users:
+            out.loc[t, [*cats, "No HPC use"]] = np.nan
+    return out.drop(columns="matched").reset_index(names="type")
 
 
 def workstation_vs_desktop(sessions: pd.DataFrame, ood: pd.DataFrame,

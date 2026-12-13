@@ -178,7 +178,7 @@ def build(jobs: pd.DataFrame, ood: pd.DataFrame, sessions: pd.DataFrame | None,
             plots.activity_around_sessions(act, outdir / "13_ppms_activity_around_sessions.png", period)
         flow_notes = []
         if "system" in sessions:
-            n_matched = sessions[in_period & (sessions["minutes"] > 0) & sessions["user"].notna()
+            n_matched = sessions[in_period.loc[sessions.index] & sessions["user"].notna()
                                  & (sessions["system_kind"] == "acquisition")]["user"].nunique()
             core_flows = None
             for metric, number, label in (("core_hours", "14", "core-hours"), ("gpu_hours", "15", "GPU-hours")):
@@ -192,6 +192,24 @@ def build(jobs: pd.DataFrame, ood: pd.DataFrame, sessions: pd.DataFrame | None,
                     f"{n_matched} matched users. Shows who uses what, not that one led to the other. "
                     "Where a microscope type has fewer than 5 matched users, its HPC use is not shown. "
                     "Sessions with no recorded use are left out.")
+            for metric, number, label in (("core_hours", "16", "core-hours"), ("gpu_hours", "17", "GPU-hours")):
+                uflows = an.microscope_to_hpc(sessions, jobs, start, end, metric, unit="users")
+                uflows.to_csv(outdir / f"ppms_to_hpc_users_{metric}.csv", index=False)
+                plots.sankey(
+                    uflows, outdir / f"{number}_ppms_to_hpc_users_{label.replace('-', '_')}.png",
+                    f"Microscope users and HPC use, by {label}, {period}",
+                    f"Each user counts once per microscope type, split by how that user's {label} divide across job types",
+                    "Counts people, not hours, to compare with figures 14 and 15. A user of two microscope types counts in both.\n"
+                    "People with no matched HPC account are distinct PPMS users. "
+                    "Where a microscope type has fewer than 5 matched users, its HPC use is not shown.",
+                    value="users", unit_label="users")
+            reach = an.microscope_hpc_reach(sessions, jobs, start, end)
+            reach.to_csv(outdir / "ppms_hpc_reach.csv", index=False)
+            plots.reach_matrix(
+                reach, outdir / "18_ppms_hpc_reach.png", f"Microscope users who used each kind of HPC job, {period}",
+                "Whole users: a person counts in every category they used, so rows can add up to more than 100%",
+                "Percentages are of all users of that microscope type, including people with no matched HPC account.\n"
+                "A dash means fewer than 5 matched users of that type, so their HPC use is not shown.")
             by_cat = core_flows.groupby("category")["hours"].sum()
             flow_notes = [f"- Microscope-to-HPC figures (14, 15): {n_matched} matched microscope users. "
                           f"{by_cat.get('No matched HPC account', 0) / by_cat.sum():.0%} of acquisition hours belong to "

@@ -194,6 +194,21 @@ def test_microscope_to_hpc_apportions_by_each_users_mix_and_merges_small_types()
     assert flows.sum() == pytest.approx(60 + 8 + 5 + 10)                  # no hours lost or invented
 
 
+def test_microscope_to_hpc_users_counts_people_with_the_same_split():
+    spin = "Nikon CSU-W1 SoRa Spinning Disk"
+    users = [f"u{i}" for i in range(6)]
+    sessions = microscope_sessions(*[(u, spin, 10) for u in users], (None, spin, 5), (None, spin, 5), ("nojobs", spin, 10))
+    sessions["ppms_user"] = sessions["user"].fillna("ext")           # both unmatched sessions: one person
+    jobs = frame(*[job(f"c{u}", "2026-11-01 00:00", "2026-11-01 10:00", cpus=2, user=u) for u in users],
+                 job("g", "2026-11-01 00:00", "2026-11-01 10:00", cpus=4, gpus=1, user="u0", job_kind="ondemand"))
+    flows = an.microscope_to_hpc(sessions, jobs, START, END, unit="users").set_index(["type", "category"])["users"]
+    assert flows[("Spinning disc", "OnDemand GPU")] == pytest.approx(2 / 3)    # u0: 40 of 60 core-hours
+    assert flows[("Spinning disc", "CPU batch")] == pytest.approx(5 + 1 / 3)
+    assert flows[("Spinning disc", "No HPC use")] == 1
+    assert flows[("Spinning disc", "No matched HPC account")] == 1
+    assert flows.sum() == pytest.approx(8)
+
+
 def test_microscope_to_hpc_gpu_metric_sends_cpu_only_users_to_no_gpu_use():
     spin = "Nikon CSU-W1 SoRa Spinning Disk"
     users = [f"u{i}" for i in range(5)]
@@ -232,3 +247,21 @@ def test_binned_usage_is_monday_to_sunday_and_keeps_whole_weeks_only():
     # A window shorter than a week keeps what it has rather than nothing
     short = an.binned_usage({k: v.iloc[:3] for k, v in usage.items()}, days[0], 7)["core_hours"]["batch"]
     assert len(short) >= 1
+
+
+def test_microscope_hpc_reach_counts_whole_users_and_hides_small_types():
+    spin = "Nikon CSU-W1 SoRa Spinning Disk"
+    sted = "Abberior STED"
+    users = [f"u{i}" for i in range(6)]
+    sessions = microscope_sessions(*[(u, spin, 10) for u in users], (None, spin, 5), ("nojobs", spin, 10),
+                                   ("u0", sted, 4), ("u1", sted, 4))
+    sessions["ppms_user"] = sessions["user"].fillna("ext")
+    jobs = frame(*[job(f"c{u}", "2026-11-01 00:00", "2026-11-01 10:00", cpus=2, user=u) for u in users],
+                 job("g", "2026-11-01 00:00", "2026-11-01 10:00", cpus=4, gpus=1, user="u0", job_kind="ondemand"))
+    reach = an.microscope_hpc_reach(sessions, jobs, START, END).set_index("type")
+    spin_row = reach.loc["Spinning disc"]
+    assert spin_row["users"] == 8 and spin_row["CPU batch"] == 6          # u0 is in CPU batch and OnDemand GPU
+    assert spin_row["OnDemand GPU"] == 1 and spin_row["No HPC use"] == 1
+    assert spin_row["No matched HPC account"] == 1
+    assert reach.loc["Super-resolution", ["CPU batch", "No HPC use"]].isna().all()   # 2 matched users: hidden
+    assert reach.loc["Super-resolution", "users"] == 2

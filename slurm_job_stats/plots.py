@@ -348,18 +348,18 @@ HPC_NODE_COLOUR = {"OnDemand CPU": KIND_COLOUR["ondemand"], "OnDemand GPU": "#7c
                    "No matched HPC account": NEUTRAL}
 
 
-def sankey(flows: pd.DataFrame, path: Path, title: str, subtitle: str, note: str) -> Path:
+def sankey(flows: pd.DataFrame, path: Path, title: str, subtitle: str, note: str,
+           value: str = "hours", unit_label: str = "h") -> Path:
     """Two columns of nodes (microscope type, HPC category) joined by ribbons.
 
-    `flows` has `type`, `category` and `hours`. Ribbons take the colour of their
-    HPC category. Left nodes are ordered by hours, with "Other" last; a node
-    whose HPC use is hidden (fewer than 5 matched users) says so in its label.
+    `flows` has `type`, `category` and a value column (`hours` or `users`). Ribbons take the colour of their
+    HPC category. Left nodes are ordered by hours, with "Other" last; a type whose HPC use
+    is hidden (fewer than 5 matched users) sends its ribbon to a node that says so.
     """
     fig, ax = _figure(9, 6)
-    left_total = flows.groupby("type")["hours"].sum().sort_values(ascending=False)
-    hidden = set(flows.loc[flows["category"] == HPC_HIDDEN, "type"])
+    left_total = flows.groupby("type")[value].sum().sort_values(ascending=False)
     left = [t for t in left_total.index if t != "Other"] + (["Other"] if "Other" in left_total.index else [])
-    right_total = flows.groupby("category")["hours"].sum()
+    right_total = flows.groupby("category")[value].sum()
     right = [c for c in HPC_NODE_ORDER if c in right_total.index]
     gap = 0.015 * left_total.sum()
 
@@ -383,7 +383,7 @@ def sankey(flows: pd.DataFrame, path: Path, title: str, subtitle: str, note: str
     x = w + (1 - 2 * w) * t
     for lt in left:
         for cat in right:
-            v = flows.loc[(flows["type"] == lt) & (flows["category"] == cat), "hours"].sum()
+            v = flows.loc[(flows["type"] == lt) & (flows["category"] == cat), value].sum()
             if v <= 0:
                 continue
             a, b = lcur[lt], rcur[cat]
@@ -394,9 +394,8 @@ def sankey(flows: pd.DataFrame, path: Path, title: str, subtitle: str, note: str
     total = left_total.sum()
     for n in left:
         ax.add_patch(plt.Rectangle((0, lstart[n]), w, left_total[n], color=INK_2, linewidth=0))
-        suffix = "  (HPC use not shown)" if n in hidden else ""
         ax.text(-0.012, lstart[n] + left_total[n] / 2,
-                f"{n}  ·  {left_total[n]:,.0f} h  ({left_total[n] / total:.0%}){suffix}",
+                f"{n}  ·  {left_total[n]:,.0f} {unit_label}  ({left_total[n] / total:.0%})",
                 ha="right", va="center", fontsize=7.5)
     for n in right:
         ax.add_patch(plt.Rectangle((1 - w, rstart[n]), w, right_total[n], color=HPC_NODE_COLOUR[n], linewidth=0))
@@ -410,6 +409,44 @@ def sankey(flows: pd.DataFrame, path: Path, title: str, subtitle: str, note: str
     for spine in ax.spines.values():
         spine.set_visible(False)
     ax.set_title(title)
+    _subtitle(ax, subtitle)
+    _note(fig, note)
+    return _save(fig, path)
+
+
+def reach_matrix(reach: pd.DataFrame, path: Path, title: str, subtitle: str, note: str) -> Path:
+    """Microscope types (rows) by HPC category (columns): users of the type who used the category.
+
+    A user counts in every category they used, so a row can exceed 100%. Cells
+    hidden by the small-number rule (NaN) show a dash. Shading is the share of
+    the type's users; the number printed is the count.
+    """
+    from matplotlib.colors import LinearSegmentedColormap
+
+    cols = [c for c in HPC_NODE_ORDER if c in reach.columns and c not in ("No GPU use", HPC_HIDDEN)]
+    reach = reach.sort_values("users", ascending=False)
+    reach = pd.concat([reach[reach["type"] != "Other"], reach[reach["type"] == "Other"]])
+    share = reach[cols].div(reach["users"], axis=0).to_numpy(dtype=float)
+    fig, ax = _figure(9, 0.55 * len(reach) + 2.4)
+    cmap = LinearSegmentedColormap.from_list("reach", ["#ffffff", SERIES[0]])
+    ax.imshow(np.nan_to_num(share), cmap=cmap, vmin=0, vmax=1, aspect="auto")
+    for i, (_, row) in enumerate(reach.iterrows()):
+        for k, c in enumerate(cols):
+            v = row[c]
+            colour = "white" if share[i, k] > 0.6 else INK
+            ax.text(k, i, "–" if pd.isna(v) else f"{v:,.0f}\n{v / row['users']:.0%}", ha="center", va="center",
+                    fontsize=7.5, color=INK_2 if pd.isna(v) else colour)
+    ax.set_xticks(range(len(cols)), cols, rotation=0)
+    ax.set_yticks(range(len(reach)), [f"{t}  ·  {int(u):,} users" for t, u in zip(reach["type"], reach["users"])])
+    ax.xaxis.tick_top()
+    ax.tick_params(length=0)
+    ax.set_xticks(np.arange(-0.5, len(cols)), minor=True)
+    ax.set_yticks(np.arange(-0.5, len(reach)), minor=True)
+    ax.grid(False)
+    ax.grid(which="minor", color="white", linewidth=1.5)
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+    ax.set_title(title, pad=44)
     _subtitle(ax, subtitle)
     _note(fig, note)
     return _save(fig, path)

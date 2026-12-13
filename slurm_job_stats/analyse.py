@@ -345,9 +345,22 @@ def hpc_category(jobs: pd.DataFrame) -> pd.Series:
     return cat
 
 
+def user_category_use(sessions: pd.DataFrame, jobs: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
+    """core_hours and gpu_hours per (user, HPC category) for matched acquisition users in [start, end).
+
+    Split-by-day over the jobs is the slow, memory-hungry step, so the report
+    does it once and hands the result to the microscope figures.
+    """
+    s = sessions[(sessions["start"] >= start) & (sessions["start"] < end)
+                 & (sessions["system_kind"] == "acquisition") & (sessions["minutes"] > 0) & sessions["user"].notna()]
+    j = jobs[jobs["user"].isin(set(s["user"]))]
+    days = split_by_day(j.assign(_category=hpc_category(j)), start, end, ["user", "_category"])
+    return days.groupby(["user", "_category"])[["core_hours", "gpu_hours"]].sum()
+
+
 def microscope_to_hpc(sessions: pd.DataFrame, jobs: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp,
                       metric: str = "core_hours", min_users: int = MIN_USERS,
-                      unit: str = "hours") -> pd.DataFrame:
+                      unit: str = "hours", use: pd.DataFrame | None = None) -> pd.DataFrame:
     """Microscope hours by microscope type, apportioned over how each user then uses the HPC.
 
     One row per (type, category) with `hours` (or `users` when `unit="users"`:
@@ -375,9 +388,9 @@ def microscope_to_hpc(sessions: pd.DataFrame, jobs: pd.DataFrame, start: pd.Time
     small = set(n_users[(n_users > 0) & (n_users < min_users)].index)
 
     matched = s[s["user"].notna()]
-    j = jobs[jobs["user"].isin(set(matched["user"]))]
-    days = split_by_day(j.assign(_category=hpc_category(j)), start, end, ["user", "_category"])
-    mix = days.groupby(["user", "_category"])[metric].sum()
+    if use is None:
+        use = user_category_use(sessions, jobs, start, end)
+    mix = use[metric]
     mix = mix[mix > 0]
     share = (mix / mix.groupby(level="user").transform("sum")).rename("share").reset_index()
 
@@ -403,7 +416,7 @@ def microscope_to_hpc(sessions: pd.DataFrame, jobs: pd.DataFrame, start: pd.Time
 
 
 def microscope_hpc_reach(sessions: pd.DataFrame, jobs: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp,
-                         min_users: int = MIN_USERS) -> pd.DataFrame:
+                         min_users: int = MIN_USERS, use: pd.DataFrame | None = None) -> pd.DataFrame:
     """Per microscope type, how many of its users used each HPC category (whole users, not split).
 
     One row per type: `users` (distinct PPMS users with acquisition use in the
@@ -417,9 +430,9 @@ def microscope_hpc_reach(sessions: pd.DataFrame, jobs: pd.DataFrame, start: pd.T
                  & (sessions["system_kind"] == "acquisition") & (sessions["minutes"] > 0)].copy()
     s["type"] = s["system"].map(load_microscope_types()).fillna("Other")
     matched = s[s["user"].notna()]
-    j = jobs[jobs["user"].isin(set(matched["user"]))]
-    days = split_by_day(j.assign(_category=hpc_category(j)), start, end, ["user", "_category"])
-    used = days[days["core_hours"] > 0][["user", "_category"]].drop_duplicates()
+    if use is None:
+        use = user_category_use(sessions, jobs, start, end)
+    used = use[use["core_hours"] > 0].index.to_frame(index=False)
     pairs = matched[["user", "type"]].drop_duplicates()
     cats = [c for c in HPC_CATEGORIES]
     out = pd.DataFrame(index=sorted(s["type"].unique()), columns=["users", *cats, "No HPC use", "No matched HPC account",

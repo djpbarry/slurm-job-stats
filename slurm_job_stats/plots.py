@@ -436,7 +436,7 @@ def reach_matrix(reach: pd.DataFrame, path: Path, title: str, subtitle: str, not
             colour = "white" if share[i, k] > 0.6 else INK
             ax.text(k, i, "–" if pd.isna(v) else f"{v:,.0f}\n{v / row['users']:.0%}", ha="center", va="center",
                     fontsize=7.5, color=INK_2 if pd.isna(v) else colour)
-    ax.set_xticks(range(len(cols)), cols, rotation=0)
+    ax.set_xticks(range(len(cols)), [c.replace("No matched HPC", "No matched\nHPC").replace("No HPC use", "No HPC\nuse") for c in cols], rotation=0)
     ax.set_yticks(range(len(reach)), [f"{t}  ·  {int(u):,} users" for t, u in zip(reach["type"], reach["users"])])
     ax.xaxis.tick_top()
     ax.tick_params(length=0)
@@ -447,7 +447,8 @@ def reach_matrix(reach: pd.DataFrame, path: Path, title: str, subtitle: str, not
     for spine in ax.spines.values():
         spine.set_visible(False)
     ax.set_title(title, pad=44)
-    _subtitle(ax, subtitle)
+    ax.annotate(subtitle, (0, 1), xycoords="axes fraction", xytext=(-200, 26), textcoords="offset points",
+                fontsize=8, color=INK_2, va="bottom", ha="left")   # above the column headers
     _note(fig, note)
     return _save(fig, path)
 

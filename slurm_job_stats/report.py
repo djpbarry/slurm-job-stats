@@ -181,8 +181,9 @@ def build(jobs: pd.DataFrame, ood: pd.DataFrame, sessions: pd.DataFrame | None,
             n_matched = sessions[in_period.loc[sessions.index] & sessions["user"].notna()
                                  & (sessions["system_kind"] == "acquisition")]["user"].nunique()
             core_flows = None
+            use = an.user_category_use(sessions, jobs, start, end)
             for metric, number, label in (("core_hours", "14", "core-hours"), ("gpu_hours", "15", "GPU-hours")):
-                flows = an.microscope_to_hpc(sessions, jobs, start, end, metric)
+                flows = an.microscope_to_hpc(sessions, jobs, start, end, metric, use=use)
                 core_flows = flows if core_flows is None else core_flows
                 flows.to_csv(outdir / f"ppms_to_hpc_{metric}.csv", index=False)
                 plots.sankey(
@@ -193,7 +194,7 @@ def build(jobs: pd.DataFrame, ood: pd.DataFrame, sessions: pd.DataFrame | None,
                     "Where a microscope type has fewer than 5 matched users, its HPC use is not shown. "
                     "Sessions with no recorded use are left out.")
             for metric, number, label in (("core_hours", "16", "core-hours"), ("gpu_hours", "17", "GPU-hours")):
-                uflows = an.microscope_to_hpc(sessions, jobs, start, end, metric, unit="users")
+                uflows = an.microscope_to_hpc(sessions, jobs, start, end, metric, unit="users", use=use)
                 uflows.to_csv(outdir / f"ppms_to_hpc_users_{metric}.csv", index=False)
                 plots.sankey(
                     uflows, outdir / f"{number}_ppms_to_hpc_users_{label.replace('-', '_')}.png",
@@ -203,7 +204,7 @@ def build(jobs: pd.DataFrame, ood: pd.DataFrame, sessions: pd.DataFrame | None,
                     "People with no matched HPC account are distinct PPMS users. "
                     "Where a microscope type has fewer than 5 matched users, its HPC use is not shown.",
                     value="users", unit_label="users")
-            reach = an.microscope_hpc_reach(sessions, jobs, start, end)
+            reach = an.microscope_hpc_reach(sessions, jobs, start, end, use=use)
             reach.to_csv(outdir / "ppms_hpc_reach.csv", index=False)
             plots.reach_matrix(
                 reach, outdir / "18_ppms_hpc_reach.png", f"Microscope users who used each kind of HPC job, {period}",

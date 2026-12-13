@@ -79,19 +79,19 @@
     "CALMscope 2SW-CL2",
 ]
 
-"Widefield and slide scanning" = [
+"Widefield" = [
     "Observer.Z1",                      # ? widefield inverted
     "AxioImager Apotome3",
     "AxioImager.M1",
     "ZEISS Apotome",
     "ZEISS SteREO Discovery.V20 - Tapon",
-    "Olympus VS220 Slide Scanner",
-    "Olympus VS120 Slide Scanner",
 ]
 
-"Spatial biology" = [
+"Spatial biology and slide scanning" = [
     "Phenocycler Fusion",
     "Miltenyi MACSima",
+    "Olympus VS220 Slide Scanner",      # slide scanners grouped here (Dave, 2026-12-13); scans are ordered, not booked, so sessions show no use
+    "Olympus VS120 Slide Scanner",
 ]
 
 # Left as "Other" on purpose (Dave, 2026-12-13): To-Fu, Microscoop, C-Trap, JPK AFM.

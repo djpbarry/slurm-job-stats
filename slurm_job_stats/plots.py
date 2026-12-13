@@ -424,6 +424,8 @@ def reach_matrix(reach: pd.DataFrame, path: Path, title: str, subtitle: str, not
     from matplotlib.colors import LinearSegmentedColormap
 
     cols = [c for c in HPC_NODE_ORDER if c in reach.columns and c not in ("No GPU use", HPC_HIDDEN)]
+    n_jobs_cols = len(cols)
+    cols += [c for c in ("Windows VM (HPC)", "Analysis workstation") if c in reach.columns]   # from PPMS, after a gap
     reach = reach.sort_values("users", ascending=False)
     reach = pd.concat([reach[reach["type"] != "Other"], reach[reach["type"] == "Other"]])
     share = reach[cols].div(reach["users"], axis=0).to_numpy(dtype=float)
@@ -436,10 +438,15 @@ def reach_matrix(reach: pd.DataFrame, path: Path, title: str, subtitle: str, not
             colour = "white" if share[i, k] > 0.6 else INK
             ax.text(k, i, "–" if pd.isna(v) else f"{v:,.0f}\n{v / row['users']:.0%}", ha="center", va="center",
                     fontsize=7.5, color=INK_2 if pd.isna(v) else colour)
-    ax.set_xticks(range(len(cols)), [c.replace("No matched HPC", "No matched\nHPC").replace("No HPC use", "No HPC\nuse") for c in cols], rotation=0)
+    if n_jobs_cols < len(cols):   # SLURM jobs on the left, PPMS analysis systems on the right
+        ax.axvline(n_jobs_cols - 0.5, color=INK_2, linewidth=1.2)
+    ax.set_xticks(range(len(cols)), [c.replace("No matched HPC", "No matched\nHPC").replace("No HPC use", "No HPC\nuse")
+                                     .replace("Windows VM ", "Windows VM\n").replace("Analysis workstation", "Analysis\nworkstation")
+                                     .replace("OnDemand ", "OnDemand\n").replace(" batch", "\nbatch").replace("Other HPC", "Other\nHPC")
+                                     for c in cols], rotation=0)
     ax.set_yticks(range(len(reach)), [f"{t}  ·  {int(u):,} users" for t, u in zip(reach["type"], reach["users"])])
     ax.xaxis.tick_top()
-    ax.tick_params(length=0)
+    ax.tick_params(which="both", length=0)
     ax.set_xticks(np.arange(-0.5, len(cols)), minor=True)
     ax.set_yticks(np.arange(-0.5, len(reach)), minor=True)
     ax.grid(False)

@@ -210,7 +210,9 @@ def build(jobs: pd.DataFrame, ood: pd.DataFrame, sessions: pd.DataFrame | None,
                 reach, outdir / "18_ppms_hpc_reach.png", f"Microscope users who used each kind of HPC job, {period}",
                 "Whole users: a person counts in every category they used, so rows can add up to more than 100%",
                 "Percentages are of all users of that microscope type, including people with no matched HPC account.\n"
-                "A dash means fewer than 5 matched users of that type, so their HPC use is not shown.")
+                "A dash means fewer than 5 matched users of that type, so their HPC use is not shown.\n"
+                "Right of the line, from PPMS (all users, matched or not): Windows VMs on the HPC (VM_*) and other analysis "
+                "workstations, with recorded use. VM_IM_2 records no use, so it is left out.")
             by_cat = core_flows.groupby("category")["hours"].sum()
             flow_notes = [f"- Microscope-to-HPC figures (14, 15): {n_matched} matched microscope users. "
                           f"{by_cat.get('No matched HPC account', 0) / by_cat.sum():.0%} of acquisition hours belong to "

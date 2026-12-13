@@ -323,9 +323,17 @@ def load_microscope_types(path: Path = MICROSCOPE_TYPES_CONFIG) -> dict[str, str
     return {system: kind for kind, systems in types.items() for system in systems}
 
 
-HPC_CATEGORIES = ["OnDemand CPU", "OnDemand GPU", "CPU batch", "GPU batch", "Other HPC"]
 MIN_USERS = 5  # types with fewer matched users have their HPC use hidden (small-number rule)
 HPC_CATEGORIES = ["OnDemand CPU", "OnDemand GPU", "CPU batch", "GPU batch", "Other HPC"]
+# PPMS analysis systems, for the reach matrix only (they have wall-clock hours, not core-hours).
+# "VM_*" systems are Windows virtual machines running on the HPC.
+WORKSTATION_CATEGORIES = ["Windows VM (HPC)", "Analysis workstation"]
+
+
+def workstation_category(system: pd.Series) -> pd.Series:
+    """PPMS analysis system -> "Windows VM (HPC)" for VM_* systems, else "Analysis workstation"."""
+    return pd.Series(np.where(system.str.startswith("VM_"), WORKSTATION_CATEGORIES[0], WORKSTATION_CATEGORIES[1]),
+                     index=system.index)
 HPC_HIDDEN = "HPC use not shown (<5 matched users)"
 
 
@@ -425,9 +433,17 @@ def microscope_hpc_reach(sessions: pd.DataFrame, jobs: pd.DataFrame, start: pd.T
     jobs) and "No matched HPC account". Same small-number rule as the Sankeys:
     for a type with 1 to `min_users - 1` matched users the matched-user columns
     are NaN. Unmatched people are distinct PPMS users (`ppms_user`).
+
+    Then one column per `WORKSTATION_CATEGORIES`: users of the type (matched or
+    not, by `ppms_user`, since this comes from PPMS itself) with recorded use of
+    such an analysis system in the window. Systems that never record use
+    (VM_IM_2 among them) therefore drop out. NaN for a type with 1 to
+    `min_users - 1` users in all.
     """
-    s = sessions[(sessions["start"] >= start) & (sessions["start"] < end)
-                 & (sessions["system_kind"] == "acquisition") & (sessions["minutes"] > 0)].copy()
+    in_window_ = (sessions["start"] >= start) & (sessions["start"] < end) & (sessions["minutes"] > 0)
+    a = sessions[in_window_ & (sessions["system_kind"] == "analysis")]
+    ws = pd.DataFrame({"ppms_user": a["ppms_user"], "category": workstation_category(a["system"])}).drop_duplicates()
+    s = sessions[in_window_ & (sessions["system_kind"] == "acquisition")].copy()
     s["type"] = s["system"].map(load_microscope_types()).fillna("Other")
     matched = s[s["user"].notna()]
     if use is None:
@@ -436,8 +452,11 @@ def microscope_hpc_reach(sessions: pd.DataFrame, jobs: pd.DataFrame, start: pd.T
     pairs = matched[["user", "type"]].drop_duplicates()
     cats = [c for c in HPC_CATEGORIES]
     out = pd.DataFrame(index=sorted(s["type"].unique()), columns=["users", *cats, "No HPC use", "No matched HPC account",
-                                                                 "matched"], dtype=float)
+                                                                 *WORKSTATION_CATEGORIES, "matched"], dtype=float)
     for t, g in s.groupby("type"):
+        people = set(g["ppms_user"].dropna())
+        for c in WORKSTATION_CATEGORIES:
+            out.loc[t, c] = np.nan if len(people) < min_users else len(people & set(ws.loc[ws["category"] == c, "ppms_user"]))
         users = set(g["user"].dropna())
         out.loc[t, "users"] = len(users) + g.loc[g["user"].isna(), "ppms_user"].nunique()
         out.loc[t, "matched"] = len(users)

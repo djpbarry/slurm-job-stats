@@ -265,3 +265,20 @@ def test_microscope_hpc_reach_counts_whole_users_and_hides_small_types():
     assert spin_row["No matched HPC account"] == 1
     assert reach.loc["Super-resolution", ["CPU batch", "No HPC use"]].isna().all()   # 2 matched users: hidden
     assert reach.loc["Super-resolution", "users"] == 2
+
+
+def test_microscope_hpc_reach_adds_workstations_from_ppms_with_recorded_use_only():
+    spin = "Nikon CSU-W1 SoRa Spinning Disk"
+    users = [f"u{i}" for i in range(6)]
+    sessions = microscope_sessions(*[(u, spin, 10) for u in users], (None, spin, 5),
+                                   ("u0", "VM_IM", 2), ("u1", "VM_IM_2", 0),        # VM_IM_2: no recorded use
+                                   ("u1", "CALM Station 1", 3), ("u2", "CALM Station 2", 3), (None, "CALM Station 3", 1))
+    sessions["ppms_user"] = sessions["user"].fillna("ext")
+    sessions.loc[sessions["system"].isin(["VM_IM", "VM_IM_2", "CALM Station 1", "CALM Station 2", "CALM Station 3"]),
+                 "system_kind"] = "analysis"
+    jobs = frame(*[job(f"c{u}", "2026-11-01 00:00", "2026-11-01 10:00", cpus=2, user=u) for u in users])
+    row = an.microscope_hpc_reach(sessions, jobs, START, END).set_index("type").loc["Spinning disc"]
+    assert row["users"] == 7
+    assert row["Windows VM (HPC)"] == 1                 # u0 only: u1's VM_IM_2 session records no use
+    assert row["Analysis workstation"] == 3             # u1, u2 and the unmatched PPMS user "ext"
+    assert row["CPU batch"] == 6                        # analysis sessions don't change the HPC columns

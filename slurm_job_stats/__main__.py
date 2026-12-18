@@ -4,6 +4,8 @@ python -m slurm_job_stats sacct DUMP_DIR -o OUT.parquet
 python -m slurm_job_stats ppms PPMS_CSV_OR_DIR... -s DUMP_DIR -o OUT.parquet
 python -m slurm_job_stats report --jobs ALL.parquet --ondemand OOD.parquet [--ppms PPMS.parquet] \
     --start 2026-11-01 --end 2026-12-01 [--efficiency-start DATE] -o OUT_DIR
+python -m slurm_job_stats user-trends --jobs ALL.parquet --ondemand OOD.parquet --group-of USERNAME [--user USERNAME] \
+    --start 2026-03-01 --end 2026-12-01 [--efficiency-start DATE] -o data/OUT_DIR
 """
 
 from __future__ import annotations
@@ -98,6 +100,27 @@ def _report(args: argparse.Namespace) -> None:
     print(f"Wrote figures, tables and {summary}")
 
 
+def _user_trends(args: argparse.Namespace) -> None:
+    from . import user_trends  # matplotlib is slow to import; only load it here
+
+    if not args.user and not args.group_of:
+        raise SystemExit("Give at least one --user or --group-of username.")
+    start, end = pd.Timestamp(args.start), pd.Timestamp(args.end)
+    jobs = pd.read_parquet(args.jobs, columns=["user", "account", "start", "end", "alloc_cpus", "alloc_gpus",
+                                               "cpu_time_alloc_s", "job_kind"])
+    key = pseudonymise.load_or_create_salt(args.salt)
+    try:
+        labels = user_trends.resolve_users(jobs, key, args.user, args.group_of, start, end)
+    except ValueError as e:
+        raise SystemExit(str(e))
+    ood = pd.read_parquet(args.ondemand)
+    period = args.label or f"{start:%d %b %Y} to {end - pd.Timedelta(days=1):%d %b %Y}"
+    eff_start = pd.Timestamp(args.efficiency_start) if args.efficiency_start else None
+    written = user_trends.build(jobs, ood, labels, start, end, args.output, period, eff_start)
+    print(f"{len(labels)} users: {', '.join(labels.values())}")
+    print(f"Wrote {len(written)} files to {args.output} (private: names individual users, do not commit or share widely)")
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m slurm_job_stats")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -135,6 +158,22 @@ def main(argv: list[str] | None = None) -> None:
                         "--start (e.g. 2026-04-01)")
     p.add_argument("-o", "--output", type=Path, required=True, help="folder for figures and tables (keep it in data/)")
     p.set_defaults(func=_report)
+
+    p = sub.add_parser("user-trends", help="Weekly trends for chosen users against the cluster median (private output).")
+    p.add_argument("--jobs", type=Path, required=True, help="all-jobs Parquet from the sacct command")
+    p.add_argument("--ondemand", type=Path, required=True, help="OnDemand Parquet (with step usage)")
+    p.add_argument("--user", action="append", default=[], help="username to include, labelled by name (repeatable)")
+    p.add_argument("--group-of", action="append", default=[],
+                   help="username whose account(s) to include: every user with jobs there (repeatable); "
+                        "users not named are labelled 'Colleague 1', 'Colleague 2', ...")
+    p.add_argument("--start", required=True, help="period start, e.g. 2026-03-01")
+    p.add_argument("--end", required=True, help="period end (exclusive), e.g. 2026-12-01")
+    p.add_argument("--label", help="period name for titles, e.g. 'March to November 2026'")
+    p.add_argument("--efficiency-start", help="first day for the OnDemand efficiency figures (e.g. 2026-04-01)")
+    p.add_argument("--salt", type=Path, default=Path("data/salt.key"),
+                   help="the salt the Parquet files were made with (default: data/salt.key)")
+    p.add_argument("-o", "--output", type=Path, required=True, help="folder for figures and tables (keep it in data/)")
+    p.set_defaults(func=_user_trends)
 
     args = parser.parse_args(argv)
     args.func(args)
